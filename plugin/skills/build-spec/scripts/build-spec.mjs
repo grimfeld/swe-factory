@@ -108,6 +108,7 @@ import { clearWait, originHead, parseSpecs, privateDirProblem } from "./builder-
 import { listFolders, prune as prunePrs } from "./ship-media.mjs";
 import { ensureHeartbeat, startHeartbeat } from "./heartbeat.mjs";
 import { count as countTokens, columns, loadPrices } from "./token-usage.mjs";
+import { latestRuns as latestByCheck } from "../../../scripts/check-runs.mjs";
 import { NIGHT_SHIFT_MARK, SHIFT_ENDING_STATUSES, TRUSTED_AUTHORS, statusJson } from "../../shift/scripts/statuses.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -771,18 +772,9 @@ function tryIt({ o, repo, issue, pr, defaultBranch }) {
 
 const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
 
-// Each check by its latest run: by name and app, the latest started_at (not started counts as latest), then id.
+// Each check, by name and app, by its latest run, with its Actions ids.
 export function latestRuns(runs) {
-  const by = new Map();
-  const later = (a, b) => {
-    const sa = a.started_at ?? "~", sb = b.started_at ?? "~";
-    return sa > sb || (sa === sb && (a.id ?? 0) > (b.id ?? 0));
-  };
-  for (const r of runs ?? []) {
-    const key = `${r.name}\u0000${r.app ?? ""}`;
-    if (!by.has(key) || later(r, by.get(key))) by.set(key, r);
-  }
-  return [...by.values()].map((r) => {
+  return latestByCheck(runs, (r) => [r.name, r.app]).map((r) => {
     const run = /\/actions\/runs\/(\d+)/.exec(r.details_url ?? "")?.[1] ?? null;
     return { name: r.name, status: r.status, conclusion: r.conclusion, job_id: run ? r.id : null, run_id: run ? Number(run) : null };
   });

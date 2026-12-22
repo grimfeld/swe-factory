@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, chmodSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { judge, latest } from "./wait-checks.mjs";
+import { judge } from "./wait-checks.mjs";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "wait-checks.mjs");
 const A = "a".repeat(40), B = "b".repeat(40), X = "f".repeat(40);
@@ -13,10 +13,12 @@ const run = (name, conclusion = "success", over = {}) =>
   ({ id: 1, name, status: conclusion ? "completed" : "in_progress", conclusion, started_at: "2026-12-22T10:00:00Z", app: 1, url: `https://x/${name}`, ...over });
 const status = (context, state) => ({ context, state, url: null });
 
-test("latest: a check is its latest run; another app's run of the same name is another check", () => {
-  const runs = [run("ci", "success", { id: 2, started_at: "2026-12-22T10:05:00Z" }), run("ci", "cancelled"), run("ci", "failure", { app: 9 })];
-  assert.deepEqual(latest(runs).map((r) => [r.app, r.conclusion]), [[1, "success"], [9, "failure"]]);
-  assert.equal(latest([run("ci"), run("ci", null, { id: 3, started_at: null })])[0].status, "in_progress", "a rerun not started yet counts as the latest");
+test("judge: a check is its latest run; another app's run of the same name is another check", () => {
+  const j = (runs) => judge({ runs, statuses: [], required: ["ci"] });
+  const replaced = [run("ci", "success", { id: 2, started_at: "2026-12-22T10:05:00Z" }), run("ci", "cancelled")];
+  assert.equal(j(replaced).verdict, "green");
+  assert.equal(j([...replaced, run("ci", "failure", { app: 9 })]).verdict, "red");
+  assert.equal(j([run("ci"), run("ci", null, { id: 3, started_at: null })]).verdict, "pending", "a rerun not started yet counts as the latest");
 });
 
 test("judge: green needs every required check there and everything finished; ship never counts", () => {

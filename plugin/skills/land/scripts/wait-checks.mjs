@@ -24,29 +24,20 @@
 
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { latestRuns } from "../../../scripts/check-runs.mjs";
 
 const SAFE_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
 const PASSING = ["success", "neutral", "skipped"];
 const MAX_ERRORS = 5;
 
-// Each check by its latest run, as references/github.md says: per name and app, the latest started_at (not started
-// yet counts as the latest), then the highest id. A cancelled duplicate doesn't hide the run that replaced it.
-export function latest(runs) {
-  const by = new Map();
-  const when = (r) => r.started_at ?? "~";
-  for (const r of runs ?? []) {
-    const key = `${r.name}\u0000${r.app ?? ""}`;
-    const b = by.get(key);
-    if (!b || when(r) > when(b) || (when(r) === when(b) && r.id > b.id)) by.set(key, r);
-  }
-  return [...by.values()];
-}
+// What makes two runs the same check: the name and the app. A cancelled duplicate doesn't hide the run that replaced it.
+const identity = (r) => [r.name, r.app];
 
 // The commit's verdict from its check runs and statuses.
 export function judge({ runs, statuses, required }) {
   const checks = [
-    ...latest(runs).map((r) => ({ name: r.name, kind: "check", id: r.id, result: r.status === "completed" ? r.conclusion : null, url: r.url ?? null })),
+    ...latestRuns(runs, identity).map((r) => ({ name: r.name, kind: "check", id: r.id, result: r.status === "completed" ? r.conclusion : null, url: r.url ?? null })),
     ...(statuses ?? []).filter((s) => s.context !== "ship").map((s) => ({ name: s.context, kind: "status", id: null, result: s.state === "pending" ? null : s.state, url: s.url ?? null })),
   ];
   const missing = required.filter((n) => !checks.some((c) => c.name === n));
