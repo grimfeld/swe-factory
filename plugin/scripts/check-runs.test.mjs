@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { latestRuns } from "./check-runs.mjs";
+import { latestByCheck } from "./check-runs.mjs";
 
 const run = (id, started_at, over = {}) => ({ id, name: "ci", started_at, app: 1, ...over });
 const byName = (r) => [r.name];
-const ids = (runs, identity = byName) => latestRuns(runs, identity).map((r) => r.id);
+const ids = (runs, identity = byName) => latestByCheck(runs, identity).map((r) => r.id);
 
 test("the latest started_at wins, wherever it is in the list and whatever its id", () => {
   const older = run(9, "2026-12-22T10:00:00Z"), newer = run(2, "2026-12-22T10:05:00Z");
@@ -31,7 +31,7 @@ test("the caller's identity decides what is the same check", () => {
 });
 
 test("no runs, no checks; the runs come back as they were given", () => {
-  assert.deepEqual(latestRuns(undefined, byName), []);
+  assert.deepEqual(latestByCheck(undefined, byName), []);
   const only = run(1, null);
-  assert.equal(latestRuns([only], byName)[0], only);
+  assert.equal(latestByCheck([only], byName)[0], only);
 });

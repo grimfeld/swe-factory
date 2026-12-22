@@ -108,7 +108,7 @@ import { clearWait, originHead, parseSpecs, privateDirProblem } from "./builder-
 import { listFolders, prune as prunePrs } from "./ship-media.mjs";
 import { ensureHeartbeat, startHeartbeat } from "./heartbeat.mjs";
 import { count as countTokens, columns, loadPrices } from "./token-usage.mjs";
-import { latestRuns as latestByCheck } from "../../../scripts/check-runs.mjs";
+import { latestByCheck } from "../../../scripts/check-runs.mjs";
 import { NIGHT_SHIFT_MARK, SHIFT_ENDING_STATUSES, TRUSTED_AUTHORS, statusJson } from "../../shift/scripts/statuses.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));

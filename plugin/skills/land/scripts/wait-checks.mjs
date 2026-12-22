@@ -12,13 +12,14 @@
 //   --repo <owner/repo> <pr> --head <sha> (--required <name> … | --no-required) [--mine <sha> …] [--minutes 30]
 //     --required     a check shipping.md's "Checks" requires, as named there, other than `ship`; repeat it for each.
 //     --no-required  it requires none: ends once the head shows and any check on it has finished. No check at all is
-//                    "pending" for the first 2 minutes (or --minutes, if shorter), as CI may not have registered yet,
-//                    then "green".
+//                    "green" only 2 minutes (or --minutes, if shorter) after the first read that showed the head with
+//                    none, as CI may not have registered yet; "pending" when time runs out before that.
 //     --mine         a head that isn't someone else's push: the one the PR started from, or an earlier push of land's.
 //     Prints {pr, head, verdict, failing, unfinished, missing}, a check being {name, kind, id, result, url}:
 //       "green":          every required check is there and every check finished and passed;
 //       "red":            all finished, and `failing` didn't pass;
-//       "pending":        out of time: `unfinished`, and the required checks that never appeared, `missing`;
+//       "pending":        out of time: `unfinished`, and the required checks that never appeared, `missing`. Both are
+//                         empty when GitHub didn't show <sha> as the PR's head in time to check it;
 //       "branch-changed": the PR's head is neither <sha> nor one of --mine: someone else pushed.
 //     A check is its latest run in each check suite: a failure counts even when a run of the same name passes later in
 //     another suite. A `cancelled` run doesn't count once a newer run of the same name and app exists.
@@ -28,7 +29,7 @@
 
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { latestRuns } from "../../../scripts/check-runs.mjs";
+import { latestByCheck } from "../../../scripts/check-runs.mjs";
 
 const SAFE_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
@@ -40,8 +41,8 @@ const NONE_GRACE_MS = 2 * 60_000;
 // under the GitHub Actions app, so one suite's pass never hides another's failure. Only a cancelled run is dropped, when a
 // newer run of the same name and app replaced it.
 function counted(runs) {
-  const newest = new Set(latestRuns(runs, (r) => [r.name, r.app]));
-  return latestRuns(runs, (r) => [r.name, r.app, r.suite]).filter((r) => r.conclusion !== "cancelled" || newest.has(r));
+  const newest = new Set(latestByCheck(runs, (r) => [r.name, r.app]));
+  return latestByCheck(runs, (r) => [r.name, r.app, r.suite]).filter((r) => r.conclusion !== "cancelled" || newest.has(r));
 }
 
 // The commit's verdict from its check runs and statuses.
@@ -65,27 +66,30 @@ function gh(args) {
 const lines = (out) => out.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
 
-// One look at the PR. `grace`: having no check yet still means CI may be about to register.
-function read({ repo, pr, head, required, mine }, grace) {
+// One look at the PR. `none`: the head shows, with no check on it. While GitHub still shows an earlier head of ours,
+// there is nothing to judge, so no check is named.
+function read({ repo, pr, head, required, mine }) {
   const prHead = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{sha: .head.sha}"])).sha;
-  if (prHead !== head && !mine.includes(prHead)) return { verdict: "branch-changed", failing: [], unfinished: [], missing: [] };
+  if (prHead !== head) return { verdict: mine.includes(prHead) ? "pending" : "branch-changed", failing: [], unfinished: [], missing: [], none: false };
   const runs = lines(gh(["api", "--paginate", `repos/${repo}/commits/${head}/check-runs?per_page=100`, "--jq", ".check_runs[] | {id, name, status, conclusion, started_at, app: .app.id, suite: .check_suite.id, url: .html_url}"]));
   const statuses = lines(gh(["api", "--paginate", `repos/${repo}/commits/${head}/status?per_page=100`, "--jq", ".statuses[] | {context, state, url: .target_url}"]));
-  const d = judge({ runs, statuses, required });
-  const none = !runs.length && statuses.every((s) => s.context === "ship");
-  return prHead !== head || (none && grace) ? { ...d, verdict: "pending" } : d;
+  return { ...judge({ runs, statuses, required }), none: !runs.length && statuses.every((s) => s.context === "ship") };
 }
 
 export function wait(o) {
   const poll = Number(process.env.SHIP_CI_POLL_SECONDS ?? 30);
-  const start = Date.now();
-  const end = start + o.minutes * 60_000;
-  const noneBy = Math.min(start + NONE_GRACE_MS, end);
+  const end = Date.now() + o.minutes * 60_000;
+  const grace = Math.min(NONE_GRACE_MS, o.minutes * 60_000);
+  let noneSince; // the first read that showed the head with no check: CI's time to register runs from there
   for (let errors = 0; ; ) {
-    const now = Date.now(); // one time for both limits, so the last read is never within the grace period
+    const now = Date.now(); // one time for both limits, so a grace period as long as the wait can pass by its last read
     try {
-      const d = read(o, now < noneBy);
+      const { none, ...d } = read(o);
       errors = 0;
+      if (none) {
+        noneSince ??= now;
+        if (now - noneSince < grace) d.verdict = "pending";
+      }
       if (d.verdict !== "pending" || now >= end) return { pr: o.pr, head: o.head, ...d };
     } catch (e) {
       if (++errors >= MAX_ERRORS || now >= end) throw e;
