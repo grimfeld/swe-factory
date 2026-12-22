@@ -8,5 +8,5 @@ Read when a spec will end stuck: a crucial question in an unattended run, items 
 
 **The Stuck section** says what blocks, what you tried, and what a person has to decide.
 - For a crucial question, name its category (from `${CLAUDE_PLUGIN_ROOT}/references/crucial-decisions.md`), the question on a `Question:` line, the options under an `Options:` line with your recommendation first, and the tickets left unbuilt until it is answered.
-- For a `needs-person` finding, name the finding, the spec line it contradicts if any, and the choice: keep the spec and accept or document the finding, or change the spec (or pick one of its options).
+- For a `needs-person` finding, name the finding, the spec line it contradicts if any, and the choice: keep the spec and accept or document the finding, or change the spec (or pick one of its options). For one marked "external claim unverified: sources unreachable", list its source URLs instead, and the choice: the claim holds (say so, and it gets fixed) or it doesn't (reject the finding).
 - For items still blocking after the fix rounds, name each blocking item and what you tried.
