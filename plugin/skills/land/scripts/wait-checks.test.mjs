@@ -140,6 +140,61 @@ test("cli: out of time is pending, naming what's missing or unfinished", () => {
   assert.deepEqual([lag.json.unfinished, lag.json.missing], [[], []], "only the head is late: no check to name");
 });
 
+// The same CLI on a fake clock: a sleep moves it on at once, and a read takes no time. Each path answers with a
+// timeline, [[<second it starts>, <answer>], …]. Reads are 30 seconds apart, as in a real wait.
+const CLOCK = "data:text/javascript," + encodeURIComponent(`
+  let t = 0;
+  process.env.FAKE_SECOND = "0";
+  Date.now = () => t;
+  Atomics.wait = (_a, _i, _v, ms) => { t += ms; process.env.FAKE_SECOND = String(t / 1000); return "timed-out"; };
+`);
+function timed({ heads, runs = [[0, []]] }, args) {
+  const dir = mkdtempSync(join(tmpdir(), "wait-checks-"));
+  const bin = join(dir, "gh"), log = join(dir, "log");
+  const map = {
+    [`${R}/pulls/12`]: heads.map(([at, v]) => [at, typeof v === "string" ? { sha: v } : v]),
+    [`${R}/commits/${B}/check-runs?per_page=100`]: runs,
+    [`${R}/commits/${B}/status?per_page=100`]: [[0, [status("ship", "pending")]]],
+  };
+  writeFileSync(bin, `#!/usr/bin/env node
+const path = process.argv.find((a) => a.startsWith("repos/")), second = Number(process.env.FAKE_SECOND);
+const v = ${JSON.stringify(map)}[path].filter(([at]) => at <= second).at(-1)[1];
+if (path.includes("/pulls/")) require("fs").appendFileSync(${JSON.stringify(log)}, second + "\\n");
+if (v.fail) { process.stderr.write(v.fail); process.exit(1); }
+process.stdout.write(Array.isArray(v) ? v.map((x) => JSON.stringify(x)).join("\\n") : JSON.stringify(v));
+`);
+  chmodSync(bin, 0o755);
+  const r = spawnSync("node", ["--import", CLOCK, script, "--repo", "acme/app", "12", "--head", B, "--mine", A, ...args], { encoding: "utf8", timeout: 60_000, env: { ...process.env, SHIP_GH: bin, SHIP_CI_POLL_SECONDS: "30" } });
+  assert.equal(r.status, 0, r.stderr);
+  return { ...JSON.parse(r.stdout), endedAt: Number(readFileSync(log, "utf8").trim().split("\n").at(-1)) };
+}
+
+test("cli: the grace period starts when the pushed head shows, not when the wait does", () => {
+  const d = timed({ heads: [[0, A], [150, B]], runs: [[0, []], [180, [run("ci", "failure")]]] }, ["--no-required"]);
+  assert.deepEqual([d.verdict, d.failing.map((c) => c.name)], ["red", ["ci"]]);
+});
+
+test("cli: failed reads don't use up the grace period", () => {
+  const d = timed({ heads: [[0, { fail: "HTTP 503" }], [120, B]], runs: [[0, []], [150, [run("ci", "failure")]]] }, ["--no-required"]);
+  assert.equal(d.verdict, "red");
+});
+
+test("cli: a head that shows too late for the grace period to pass is pending, not green", () => {
+  const d = timed({ heads: [[0, A], [29 * 60, B]] }, ["--no-required"]);
+  assert.deepEqual([d.verdict, d.failing, d.unfinished, d.missing, d.endedAt], ["pending", [], [], [], 1800]);
+});
+
+test("cli: no CI at all ends green 2 minutes after the head shows, at once or late", () => {
+  const at = (heads) => { const d = timed({ heads }, ["--no-required"]); return [d.verdict, d.endedAt]; };
+  assert.deepEqual(at([[0, B]]), ["green", 120]);
+  assert.deepEqual(at([[0, A], [150, B]]), ["green", 270]);
+});
+
+test("cli: out of time on a lagging head names no check, whatever the old one shows", () => {
+  const d = timed({ heads: [[0, A]], runs: [[0, [run("web", null)]]] }, ["--required", "ci"]);
+  assert.deepEqual([d.verdict, d.failing, d.unfinished, d.missing], ["pending", [], [], []]);
+});
+
 test("cli: the required checks must be said, even when there are none", () => {
   const gh = fakeGh(paths([B], [[]]));
   assert.match(cli(gh, []).stderr, /--required .* or --no-required/);
