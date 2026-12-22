@@ -1,6 +1,6 @@
 # Review state and how to write findings for people
 
-The orchestrator keeps one state file per review at `.scratch/pr-review/<id>.json`. It is the single source of truth: re-runs read it, decisions are written to it, and `scripts/render-report.py` turns it into the human report (`<id>.md`) and the shareable page (`<id>.html`). Never hand-edit the `.md` or `.html`; change the JSON and re-render.
+The orchestrator keeps one state file per review at `.scratch/pr-review/<id>.json`. It is the single source of truth: re-runs read it, decisions are written to it, and `scripts/render-report.py` turns it into the human report (`<id>.md`), the shareable page (`<id>.html`) and the PR section (`<id>.pr.md`). Never hand-edit those three, or a run's `head`, or its `date` beyond the placeholder `this-run`; change the JSON and re-render.
 
 ## Writing findings for people
 
@@ -14,7 +14,7 @@ Reviewers return findings in agent terms. Before saving a finding to state, rewr
 - **`theme`**: a short area name readers recognise, shared across findings so minors group well: `Accessibility`, `Security`, `Data and privacy`, `Performance`, `Duplication and type casts`, `Error handling`, `Tests`, `Docs and decisions`, `Layout on phones`, or another plain name. Nits always use `Polish`.
 - One finding, one issue. Split a reviewer finding that packs several issues into several findings.
 
-The agent-facing detail (`evidence`, `verification`, `sources`, `confidence`) is kept verbatim; the report shows it collapsed.
+The agent-facing detail (`evidence`, `verification`, `sources`, `references`, `confidence`) is kept verbatim; the report shows it collapsed.
 
 ## The brief
 
@@ -49,8 +49,8 @@ Each `screens` entry has an optional `kind`: `image` (the default, also for a mi
   },
   "runs": [
     {
-      "date": "2026-11-09 15:34",
-      "head": "e9828ed0",
+      "date": "2026-11-09 15:34 UTC",
+      "head": "e9828ed",
       "mode": "full",
       "ci": { "status": "passing", "failing": [], "note": "check, e2e ×4, CodeQL" },
       "spec": "issues #423, #424–#434",
@@ -59,7 +59,7 @@ Each `screens` entry has an optional `kind`: `image` (the default, also for a mi
         { "lens": "performance", "status": "skipped", "note": "no server code changed" }
       ],
       "dropped": [
-        { "title": "…", "where": "file:line", "source": "security-and-hardening", "reason": "…" }
+        { "title": "…", "where": "file:line", "source": "security-and-hardening", "reason": "…", "read": [] }
       ]
     }
   ],
@@ -68,7 +68,7 @@ Each `screens` entry has an optional `kind`: `image` (the default, also for a mi
       "id": "F1",
       "severity": "major",
       "status": "open",
-      "first_seen": "2026-11-09 15:34",
+      "first_seen": "2026-11-09 15:34 UTC",
       "fixed_in": null,
       "title": "Two listening prompts in a row: the second one never autoplays",
       "why": "…",
@@ -80,6 +80,8 @@ Each `screens` entry has an optional `kind`: `image` (the default, also for a mi
       "lane": "in",
       "verification": "confirmed: …",
       "evidence": "…",
+      "references": [],
+      "sources_unreachable": false,
       "fix_kind": null,
       "options": null,
       "spec_line": null,
@@ -93,25 +95,32 @@ Each `screens` entry has an optional `kind`: `image` (the default, also for a mi
 | Field | Rule |
 |---|---|
 | `runs` | Newest last. Append one per run; never rewrite earlier runs. |
+| `runs[].date` | `YYYY-MM-DD HH:MM UTC`, written by `render-report.py --stamp`, never typed. Write the placeholder `this-run`; the run's first render fills it. Runs in older state files keep the string they have. |
+| `runs[].head` | Written by the same stamp: the 7-character short SHA of `REVIEW_ROOT`'s HEAD, the code the lenses read. Absent until then. |
+| `runs[].self_review` | Optional. Only on a run that reviewed a change to pr-review itself (SKILL.md "Reviewing a change to pr-review"): the reviewing copy's commit, or `unknown`. The section, report and page then show one line naming it. |
+| `runs[].dropped[].read` | The pages the verifier read, when it refuted an external claim. Required with the reason "external claim not supported by a source": the renderer refuses that reason without an `http(s)` page here. |
 | `runs[].mode` | `full` or `fix-round` (only the fix diff was re-checked, see SKILL.md "Fix round"). Absent means `full`. |
 | `ci.status` | `passing`, `failing`, `pending`, `no-checks` (a PR whose only checks are the `ship` status and the Ship workflow's jobs) or `none` (not a PR). `failing` lists `{name, url}`; with no names it renders "CI failing" and `note`. |
 | `lenses[].status` | `ran`, `skipped`, `failed`, `stale` (ran with a lens whose upstream drifted, not synced) or `unverified` (ran as written; the drift check couldn't compare). `stale` and `unverified` lenses show in the reviewer table with their note. |
 | `lenses[].note` | Free text. For an `unverified` lens it starts `reason: <r>` (the reason `check-drift.py` printed); a fix-round run that fell back to a full review adds `full review: <reason>`; step 5 adds `agent: <type>`, followed by ` (brief mismatch)` when the lens's own agent was loaded with another brief hash. A skipped lens's note is its skip reason, `by type:`, `by size: <n> code lines` or `by content:`. After the dispatch, step 5's tree check appends `wrote inside the repo: <path> …` (step 7's verifier: `wrote inside the repo (verifier): <path> …`) after `agent:`. Parts are separated by `; `. |
 | `findings[].id` | `F<n>`, assigned once and never reused. A finding keeps its id across runs. |
 | `severity` | From `references/finding-format.md`. |
-| `status` | `open` or `fixed`. Set `fixed` with `fixed_in` = the run date when a re-run no longer finds it. |
+| `status` | `open` or `fixed`. Set `fixed` with `fixed_in` = `this-run` when a re-run no longer finds it. |
+| `first_seen`, `fixed_in` | The date of the run that opened or fixed the finding. Write `this-run` for the current run; the stamp fills in that run's date. A finding changed after the stamp copies the run's `date` instead: the renderer refuses a placeholder left behind. The report's "new", "still open" and "Fixed since last run" come from comparing them with the latest run's date. |
+| `references` | Optional. The finding's source URLs from the finding format, verbatim. The report and page show them as a "Sources" row, linking `http(s)` ones only. |
+| `sources_unreachable` | Optional. `true` when none of an external claim's sources could be read at verify (step 7): the finding stays open, and every output marks it "external claim unverified: sources unreachable". Each verification sets or clears it; setting it turns an unattended approval made earlier (its reason starts `unattended:`) back to `pending`. |
 | `fix_kind` | Optional. `"property"` when the finding is about an algorithm's output over a space of inputs (set at verify): it is fixed when a seeded property test for it passes, not when the reported example does. The property itself is named in `fix`. Absent or `null` otherwise. |
 | `options` | Optional. Set at verify (step 7) only for a finding whose fix is a choice for a person, or would change a line the spec settles: two to four `{ "name", "what" }`, the recommended one first. Absent or `null` otherwise. |
 | `spec_line` | Optional. The quoted spec line the suggested fix would change, when that is why `options` is set. |
-| `decision.state` | `pending`, `approved`, `rejected`, `deferred` or `needs-person` (unattended only: a blocker or major whose choice is crucial per `${CLAUDE_PLUGIN_ROOT}/references/crucial-decisions.md` (with `options`), or a `needs-approval` sign-off finding, left for a person; a non-crucial one with `options` is `approved` with its first option as `decision.reason`; the report shows "needs a person: <option names>"). `needs-person` is not a decision: the next attended run asks it (step 9) and replaces it with the answer. Rejected findings are never resurfaced: on a re-run, a new finding matching a rejected one (same root cause, same place) is discarded. |
+| `decision.state` | `pending`, `approved`, `rejected`, `deferred` or `needs-person` (unattended only: a blocker or major whose choice is crucial per `${CLAUDE_PLUGIN_ROOT}/references/crucial-decisions.md` (with `options`), a `needs-approval` sign-off finding, or one with `sources_unreachable`, left for a person; a non-crucial one with `options` is `approved` with its first option, `decision.reason` being `unattended: <name>: <what>`; the report shows "needs a person: <option names>"). `needs-person` is not a decision: the next attended run asks it (step 9) and replaces it with the answer. Rejected findings are never resurfaced: on a re-run, a new finding matching a rejected one (same root cause, same place) is discarded. |
 | `origin` | Optional; `pre-existing` carried over from the finding format. The report tags it "already in base". |
 | `ticket` | The ticket number once tickets are written. |
 
-The PR section's footer ("reviewers:") names every lens with status `ran`, `stale` or `unverified`, marking the last two ("quality (stale)"), or "none".
+The PR section's footer ("reviewers:") names every lens with status `ran`, `stale` or `unverified`, marking the last two ("quality (stale)"). A run with none of them is refused.
 
 ## Re-runs
 
-Match each new finding to an existing open finding by root cause and location. Matched: keep the existing id, decision and human fields, refresh `evidence` and `locations`. Unmatched new findings get new ids with `first_seen` set to this run. Existing open findings nothing matched become `fixed`.
+Match each new finding to an existing open finding by root cause and location. Matched: keep the existing id, decision and human fields, refresh `evidence` and `locations`. Unmatched new findings get new ids with `first_seen` set to `this-run`. Existing open findings nothing matched become `fixed`.
 
 **Fix rounds** (`mode: "fix-round"`): only a finding that got an explicit verdict changes. It becomes `fixed` (with `fixed_in`) when a lens asked about it says `fixed` and none says `still open`; any other answer, or none, keeps it open. Every other open finding carries over unchanged, and is never marked fixed for going unreported: the "nothing matched become `fixed`" rule above doesn't apply. New findings are matched for ids as above.
 

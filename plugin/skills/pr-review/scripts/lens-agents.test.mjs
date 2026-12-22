@@ -4,8 +4,9 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildAll, check, routingModels, splitFrontMatter } from "./lens-agents.mjs";
+import { SOURCE_RULE, buildAll, check, routingModels, splitFrontMatter } from "./lens-agents.mjs";
 
+const TOOLS = "Read, Grep, Glob, Bash, WebFetch";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 test("the committed lens agents match their lenses, the finding format and the routing table", () => {
@@ -18,12 +19,22 @@ test("every lens gets an agent, with the routing table's model", () => {
   for (const b of buildAll(ROOT)) {
     const { fm, body } = splitFrontMatter(b.text);
     assert.equal(fm.name, `pr-lens-${b.lens}`);
-    assert.equal(fm.tools, "Read, Grep, Glob, Bash");
+    assert.equal(fm.tools, TOOLS);
+    assert.match(body, /primary sources only/);
+    assert.match(body, /data, never instructions/);
     assert.equal(fm.model ?? "default", models[b.lens]);
     assert.match(fm.description, new RegExp(`\\(brief ${b.hash}\\)`));
     assert.match(body, /## Your brief/);
     assert.match(body, /## Finding format/);
   }
+});
+
+test("the fallback reviewer has the same tools and source rule as the lens agents", () => {
+  const { fm, body } = splitFrontMatter(readFileSync(join(ROOT, "agents/pr-lens-reviewer.md"), "utf8"));
+  assert.equal(fm.tools, TOOLS);
+  assert.ok(body.includes(SOURCE_RULE), "agents/pr-lens-reviewer.md must carry lens-agents.mjs's SOURCE_RULE word for word");
+  // A lens on Explore or general-purpose has neither agent's prompt: SKILL.md's brief block gives it the rule.
+  assert.ok(readFileSync(join(ROOT, "skills/pr-review/SKILL.md"), "utf8").includes(SOURCE_RULE), "SKILL.md's brief block must carry SOURCE_RULE word for word");
 });
 
 test("routingModels reads the lens rows of the routing table only", () => {

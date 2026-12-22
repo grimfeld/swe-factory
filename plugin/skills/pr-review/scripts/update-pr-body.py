@@ -21,6 +21,13 @@ With a PR number, or `--issue <n>` for an issue, the body is fetched and patched
 With --body-file, `gh` is never called: the script reads the current body from the file, prints
 the spliced body to stdout, and the caller sends it (for example with the GitHub MCP's pull
 request or issue update tool). Stdlib only.
+
+The review section (`pr-review` markers) must be the renderer's, for the PR's current head. The
+script refuses it (exit 1, description unchanged) when it has no `<sub>pr-review · head `<sha>``
+footer, or when that head isn't a prefix of the PR's head SHA. With a PR number, the head is read in
+the same API call as the body; with --body-file, pass it as --head <sha> (the `head.sha` of the same
+read). An issue has no head, so it never takes a review section. Other markers carry no footer and
+aren't checked.
 """
 import argparse
 import json
@@ -31,7 +38,27 @@ from pathlib import Path
 
 USAGE = """update-pr-body.py [--markers <name>] [--before <other>] <pr-number> <section.md>
        update-pr-body.py --issue <n> [--markers <name>] <section.md>
-       update-pr-body.py [--markers <name>] [--before <other>] --body-file <current.md> <section.md>"""
+       update-pr-body.py [--markers <name>] [--before <other>] --body-file <current.md> [--head <sha>] <section.md>"""
+
+FOOTER_RE = re.compile(r"<sub>pr-review · head `([0-9a-f]{7,64})`")
+
+
+def footer_head(section: str):
+    """The head SHA the review section's footer names, or None when it has no footer."""
+    found = FOOTER_RE.findall(section)
+    return found[-1] if found else None
+
+
+def head_error(section: str, pr_head: str | None):
+    """Why a review section can't go into a PR at pr_head, or None when it can."""
+    head = footer_head(section)
+    if head is None:
+        return "refused: the review section has no pr-review footer; render it with render-report.py"
+    if not pr_head:
+        return f"refused: the review is of head {head}, but the PR's head is unknown (with --body-file, pass --head <the PR's head SHA>)"
+    if not pr_head.lower().startswith(head):
+        return f"refused: the review is of head {head}, but the PR's head is {pr_head}; review the current head"
+    return None
 
 
 def markers(name: str) -> tuple[str, str]:
@@ -84,16 +111,27 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--markers", default="pr-review")
     parser.add_argument("--before", metavar="<other>")
     parser.add_argument("--body-file", type=Path)
+    parser.add_argument("--head", metavar="<sha>", help="the PR's head SHA, with --body-file")
     parser.add_argument("--issue", metavar="<n>")
     parser.add_argument("args", nargs="+", metavar="[<pr-number>] <section.md>")
     a = parser.parse_args(argv)
     if a.issue is not None and not re.fullmatch(r"[1-9][0-9]*", a.issue):
         parser.error("--issue takes a positive integer")
+    if a.head is not None and a.body_file is None:
+        parser.error("--head goes with --body-file; otherwise the head is read with the body")
+
+    def check_head(section: str, pr_head) -> None:
+        if a.markers != "pr-review":
+            return
+        err = head_error(section, pr_head)
+        if err:
+            sys.exit(err)
 
     if a.body_file is not None:
         if len(a.args) != 1:
             parser.error("with --body-file, pass only <section.md>")
         section = Path(a.args[0]).read_text()
+        check_head(section, a.head)
         body = a.body_file.read_bytes().decode("utf-8")
         sys.stdout.write(splice(body, section, a.markers, a.before))
         return 0
@@ -107,9 +145,12 @@ def main(argv: list[str]) -> int:
             parser.error("pass <pr-number> <section.md>, --issue <n> <section.md>, or --body-file <current.md> <section.md>")
         kind, number, section = "pulls", a.args[0], Path(a.args[1]).read_text()
     url = f"repos/{{owner}}/{{repo}}/{kind}/{number}"
-    # Bytes, not text mode: text mode would turn the body's \r\n into \n everywhere.
-    body = subprocess.run(["gh", "api", url, "-q", ".body // \"\""],
-                          check=True, capture_output=True).stdout.decode("utf-8").rstrip("\n")
+    # Body and head in one read, so the head checked is the head of the body patched. JSON keeps the
+    # body's \r\n. An issue has no head: null.
+    current = json.loads(subprocess.run(["gh", "api", url, "-q", "{body: (.body // \"\"), head: .head.sha}"],
+                                        check=True, capture_output=True).stdout)
+    check_head(section, current["head"])
+    body = current["body"].rstrip("\n")
     new = splice(body, section, a.markers, a.before)
     if new == body:
         print("unchanged")

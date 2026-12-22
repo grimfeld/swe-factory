@@ -2,15 +2,38 @@
 """Render a pr-review state file into the human report (<id>.md), the page (<id>.html)
 and the review section for the PR description (<id>.pr.md).
 
-usage: render-report.py .scratch/pr-review/<id>.json
+usage: render-report.py [--stamp <REVIEW_ROOT>] .scratch/pr-review/<id>.json
 
 Writes all three next to the JSON. Stdlib only. Schema: references/state-format.md.
+
+The script stamps each run, so nobody types a date or a head. pr-review writes a new run with
+`date` set to the placeholder `this-run` and no `head`, and marks `first_seen` of findings new in
+the run and `fixed_in` of findings fixed in it `this-run`. The run's first render passes
+`--stamp <REVIEW_ROOT>`: every `this-run` becomes the current UTC time (`YYYY-MM-DD HH:MM UTC`),
+the run's `head` becomes the 7-character short SHA of REVIEW_ROOT's HEAD, and the state file is
+saved before the three outputs are written. Later renders of the same run pass no `--stamp` and
+keep the stamp. There is no way to set "now": the clock is the only source.
+
+Refusals (non-zero exit, nothing written):
+- `--stamp` on a latest run whose `date` isn't `this-run`: "run already stamped".
+- no `--stamp` while the latest run's `date` is `this-run`: "run not stamped".
+- a finding still marked `this-run` once the run is stamped: it would show the wrong label.
+- `git rev-parse` fails in the `--stamp` root.
+- the latest run has no lens with status `ran`, `stale` or `unverified`: "no reviewer ran". A review
+  no lens ran has no verdict to show.
+- the latest run dropped a finding with the reason "external claim not supported by a source" and
+  names no page in its `read`: only a page that was read can refute an external claim.
+- a finding with `sources_unreachable` is approved by the unattended default: it needs a person.
 """
+import argparse
 import html
 import json
+import os
 import re
+import subprocess
 import sys
 from collections import OrderedDict
+from datetime import datetime, timezone
 from pathlib import Path
 
 SEV_ORDER = {"blocker": 0, "major": 1, "minor": 2, "nit": 3}
@@ -20,9 +43,7 @@ SEV_LABEL = {"blocker": "Blocker", "major": "Major", "minor": "Minor", "nit": "N
 # ---------- shared view model ----------
 
 def build_view(state: dict) -> dict:
-    runs = state.get("runs") or []
-    if not runs:
-        sys.exit("state has no runs")
+    runs = state["runs"]
     run = runs[-1]
     findings = state.get("findings") or []
 
@@ -111,7 +132,61 @@ def reviewers(run: dict) -> str:
     """Every lens that reviewed the diff, marking the ones run un-synced or unverified."""
     marked = ((l["lens"], LENS_MARK.get(l.get("status"))) for l in run.get("lenses") or [])
     names = [lens + mark for lens, mark in marked if mark is not None]
-    return ", ".join(names) or "none"
+    return ", ".join(names)
+
+
+def self_review_note(run: dict):
+    """The one line a run that reviewed a change to pr-review shows, or None."""
+    commit = run.get("self_review")
+    if not commit:
+        return None
+    return (f"This PR changes pr-review. It was reviewed with the installed pr-review (`{commit}`); "
+            "its own changes weren't applied to this review.")
+
+
+SAFE_URL = re.compile(r"^https?://[^\s\"'<>]+$")
+
+
+def urls(value) -> list:
+    """A list field of URLs (a finding's `references`, a dropped one's `read`), verbatim, in order."""
+    return [u for u in value if isinstance(u, str) and u] if isinstance(value, list) else []
+
+
+def md_links(items: list) -> str:
+    """The URLs as links; anything that isn't a plain http(s) URL shows as code, never as a link."""
+    return ", ".join(f"<{u}>" if SAFE_URL.match(u) else "`" + re.sub(r"[`\s]+", " ", u) + "`" for u in items)
+
+
+def html_links(items: list) -> str:
+    return ", ".join(f'<a href="{html.escape(u)}">{html.escape(u)}</a>' if SAFE_URL.match(u) else f"<code>{html.escape(u)}</code>"
+                     for u in items)
+
+
+def read_suffix(d, links) -> str:
+    """The pages read for a dropped finding, as `links` (md_links or html_links) writes them; "" with none."""
+    read = urls(d.get("read"))
+    return f" (read: {links(read)})" if read else ""
+
+
+# An external claim is refuted only on a page that was read. When none of its sources could be
+# read, the finding stays open with `sources_unreachable`, marked with UNREACHABLE.
+UNSUPPORTED = "external claim not supported by a source"
+UNREACHABLE = "external claim unverified: sources unreachable"
+
+
+def external_claim_error(state: dict):
+    """Why the state breaks that rule: the latest run dropped an external claim with no page read, or an open
+    finding with unreachable sources carries an unattended approval. None when neither."""
+    for d in state["runs"][-1].get("dropped") or []:
+        if UNSUPPORTED in (d.get("reason") or "") and not any(SAFE_URL.match(u) for u in urls(d.get("read"))):
+            return (f"dropped with no page read: {d.get('title', '?')}. Name the page that doesn't support the claim in `read`, "
+                    f"or keep the finding open with `sources_unreachable` ({UNREACHABLE})")
+    for f in state.get("findings") or []:
+        decision = f.get("decision") or {}
+        if (f.get("status") == "open" and f.get("sources_unreachable") and decision.get("state") == "approved"
+                and (decision.get("reason") or "").startswith("unattended:")):
+            return f"{f['id']} is an {UNREACHABLE}: unattended, its decision is needs-person, not approved"
+    return None
 
 
 def tag_for(view, f) -> str:
@@ -120,6 +195,8 @@ def tag_for(view, f) -> str:
         tags.append("new" if f.get("first_seen") == view["run"]["date"] else "still open")
     if f.get("origin") == "pre-existing":
         tags.append("already in base")
+    if f.get("sources_unreachable"):
+        tags.append(UNREACHABLE)
     return " · ".join(tags)
 
 
@@ -173,6 +250,9 @@ def render_md(view) -> str:
         out += [f"- {f['title']} · {f['id']}" for f in view["fixed_now"]] + [""]
 
     out += ["## Review notes", ""]
+    note = self_review_note(run)
+    if note:
+        out += [f"_{note}_", ""]
     out += [f"**CI:** {ci_label(ci)}" + (f" ({ci['note']})" if ci.get("note") else ""), ""]
     if run.get("spec"):
         out += [f"**Spec:** {run['spec']}", ""]
@@ -180,7 +260,8 @@ def render_md(view) -> str:
     out += [f"| {l['lens']} | {l['status']} | {l.get('note', '')} |" for l in run.get("lenses") or []] + [""]
     if run.get("dropped"):
         out += ["**Dropped after verification**", ""]
-        out += [f"- {d['title']} (`{d.get('where', '')}`): {d.get('reason', '')}" for d in run["dropped"]] + [""]
+        out += [f"- {d['title']} (`{d.get('where', '')}`): {d.get('reason', '')}"
+                + read_suffix(d, md_links) for d in run["dropped"]] + [""]
     if view["rejected"]:
         out += ["**Rejected** (not raised again)", ""]
         out += [f"- {f['title']} · {f['id']}: {(f.get('decision') or {}).get('reason', '')}" for f in view["rejected"]] + [""]
@@ -195,6 +276,8 @@ def render_md(view) -> str:
                 f"- **Confidence:** {f.get('confidence', '?')}"]
         if f.get("verification"):
             out.append(f"- **Verification:** {f['verification']}")
+        if urls(f.get("references")):
+            out.append(f"- **Sources:** {md_links(urls(f['references']))}")
         out += [f"- **Evidence:** {f.get('evidence', '')}", "", "</details>", ""]
     return "\n".join(out).rstrip() + "\n"
 
@@ -251,8 +334,8 @@ def render_pr(view) -> str:
     if view["must"]:
         out += ["### Fix before merge", ""]
         for f in view["must"]:
-            extra = decision_text(f)
-            out.append(f"- **{f['title']}** ({SEV_LABEL[f['severity']].lower()}{', ' + extra if extra else ''}): {f['why']}")
+            tags = [SEV_LABEL[f["severity"]].lower(), UNREACHABLE if f.get("sources_unreachable") else "", decision_text(f)]
+            out.append(f"- **{f['title']}** ({', '.join(t for t in tags if t)}): {f['why']}")
         out.append("")
 
     if view["themes"]:
@@ -261,6 +344,9 @@ def render_pr(view) -> str:
             out += [f"- **{theme}:** " + "; ".join(f["title"] for f in items)]
         out += ["", "</details>", ""]
 
+    note = self_review_note(run)
+    if note:
+        out += [f"_{note}_", ""]
     mode = " · fix round" if fix_round(run) else ""
     out += [f"<sub>pr-review · head `{run.get('head', '?')}` · {run['date']}{mode} · reviewers: {reviewers(run)}</sub>", "", PR_END]
     return "\n".join(out) + "\n"
@@ -414,17 +500,23 @@ def render_html(view) -> str:
 
     h += ["<section><h2>Review notes</h2><div class=\"notes\">"]
     ci_line = html.escape(ci_label(ci)) + (f" · {html.escape(ci['note'])}" if ci.get("note") else "")
+    note = self_review_note(run)
+    if note:
+        h.append(f"<p><em>{inline(note)}</em></p>")
     h.append(f"<p><b>CI</b> {ci_line}" + (f"<br><b>Spec</b> {inline(run['spec'])}" if run.get("spec") else "") + "</p>")
     h += ['<div class="table-wrap"><table><thead><tr><th>Reviewer</th><th>Status</th><th>Note</th></tr></thead><tbody>']
     h += [f"<tr><td>{html.escape(l['lens'])}</td><td>{html.escape(l['status'])}</td><td>{inline(l.get('note', ''))}</td></tr>"
           for l in run.get("lenses") or []]
     h += ["</tbody></table></div>"]
-    for heading, rows in (("Dropped after verification", [(d["title"], d.get("reason", ""), d.get("where", "")) for d in run.get("dropped") or []]),
-                          ("Rejected (not raised again)", [(f["title"], (f.get("decision") or {}).get("reason", ""), f["id"]) for f in view["rejected"]]),
-                          ("Deferred", [(f["title"], (f.get("decision") or {}).get("reason", ""), f["id"]) for f in view["deferred"]])):
+    # Each row: title, the reason as HTML, and where or which finding.
+    reason = lambda f: inline((f.get("decision") or {}).get("reason", ""))
+    dropped = [(d["title"], inline(d.get("reason", "")) + read_suffix(d, html_links), d.get("where", "")) for d in run.get("dropped") or []]
+    rejected = [(f["title"], reason(f), f["id"]) for f in view["rejected"]]
+    deferred = [(f["title"], reason(f), f["id"]) for f in view["deferred"]]
+    for heading, rows in (("Dropped after verification", dropped), ("Rejected (not raised again)", rejected), ("Deferred", deferred)):
         if rows:
             h += [f"<div><h3>{heading}</h3><ul class=\"list\">"]
-            h += [f"<li>{inline(t)} <span class=\"fid\">{html.escape(ref)}</span><br><span class=\"sub\">{inline(r)}</span></li>" for t, r, ref in rows]
+            h += [f"<li>{inline(t)} <span class=\"fid\">{html.escape(ref)}</span><br><span class=\"sub\">{r}</span></li>" for t, r, ref in rows]
             h += ["</ul></div>"]
     h += ["</div></section>"]
 
@@ -435,6 +527,8 @@ def render_html(view) -> str:
             rows = [("Found by", found), ("Confidence", html.escape(f.get("confidence", "?")))]
             if f.get("verification"):
                 rows.append(("Verification", inline(f["verification"])))
+            if urls(f.get("references")):
+                rows.append(("Sources", html_links(urls(f["references"]))))
             rows.append(("Evidence", inline(f.get("evidence", ""))))
             dl = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows)
             h.append(f'<details><summary><span class="fid">{f["id"]}</span><span>{inline(f["title"])}</span></summary><dl>{dl}</dl></details>')
@@ -444,18 +538,69 @@ def render_html(view) -> str:
     return "\n".join(h) + "\n"
 
 
-def main() -> int:
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    path = Path(sys.argv[1])
-    view = build_view(json.loads(path.read_text()))
-    md, page, pr = path.with_suffix(".md"), path.with_suffix(".html"), path.with_suffix(".pr.md")
-    md.write_text(render_md(view))
-    page.write_text(render_html(view))
-    pr.write_text(render_pr(view))
-    print(f"{md}\n{page}\n{pr}")
+PLACEHOLDER = "this-run"
+
+
+def git_head(root: str) -> str:
+    """The 7-character short SHA of root's HEAD; exits when git can't tell."""
+    r = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "HEAD"], capture_output=True, text=True)
+    sha = r.stdout.strip()
+    if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+        sys.exit(f"git rev-parse failed in {root}: {r.stderr.strip() or 'no HEAD'}")
+    return sha[:7]
+
+
+def stamp(state: dict, now: str, head: str) -> None:
+    """Fill the latest run's placeholder date and its head, and every placeholder finding date."""
+    run = state["runs"][-1]
+    run["date"], run["head"] = now, head
+    for f in state.get("findings") or []:
+        for field in ("first_seen", "fixed_in"):
+            if f.get(field) == PLACEHOLDER:
+                f[field] = now
+
+
+def main(argv: list) -> int:
+    parser = argparse.ArgumentParser(usage="render-report.py [--stamp <REVIEW_ROOT>] <state.json>")
+    parser.add_argument("--stamp", metavar="REVIEW_ROOT")
+    parser.add_argument("state", type=Path)
+    a = parser.parse_args(argv)
+    path = a.state
+    state = json.loads(path.read_text())
+    runs = state.get("runs") or []
+    if not runs:
+        sys.exit("state has no runs")
+    if not any(l.get("status") in LENS_MARK for l in runs[-1].get("lenses") or []):
+        sys.exit("no reviewer ran")
+    err = external_claim_error(state)
+    if err:
+        sys.exit(err)
+    unstamped = runs[-1].get("date") == PLACEHOLDER
+    if a.stamp is not None:
+        if not unstamped:
+            sys.exit("run already stamped")
+        head = git_head(a.stamp)
+        stamp(state, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), head)
+    elif unstamped:
+        sys.exit("run not stamped: pass --stamp <REVIEW_ROOT> on the run's first render")
+    else:
+        left = [f["id"] for f in state.get("findings") or [] if PLACEHOLDER in (f.get("first_seen"), f.get("fixed_in"))]
+        if left:
+            sys.exit(f"{PLACEHOLDER} left after the stamp on {', '.join(left)}: copy the run's date ({runs[-1]['date']})")
+    view = build_view(state)
+    # Render and encode everything before writing anything, so a state that can't be isn't stamped.
+    outputs = [(path.with_suffix(".md"), render_md(view).encode()), (path.with_suffix(".html"), render_html(view).encode()),
+               (path.with_suffix(".pr.md"), render_pr(view).encode())]
+    if a.stamp is not None:
+        saved = (json.dumps(state, indent=2, ensure_ascii=False) + "\n").encode()
+        tmp = path.with_suffix(".json.tmp")  # replaced in one step: the state is the only copy of every decision
+        tmp.write_bytes(saved)
+        os.replace(tmp, path)
+    for out, data in outputs:
+        out.write_bytes(data)
+    print("\n".join(str(out) for out, _ in outputs))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
