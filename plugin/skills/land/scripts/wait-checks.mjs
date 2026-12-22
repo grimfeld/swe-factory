@@ -56,26 +56,25 @@ const lines = (out) => out.split("\n").filter((l) => l.trim()).map((l) => JSON.p
 const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
 
 function read({ repo, pr, head, required, mine }) {
-  const now = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{sha: .head.sha}"])).sha;
-  if (now !== head && !mine.includes(now)) return { verdict: "branch-changed", failing: [], unfinished: [], missing: [] };
+  const prHead = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{sha: .head.sha}"])).sha;
+  if (prHead !== head && !mine.includes(prHead)) return { verdict: "branch-changed", failing: [], unfinished: [], missing: [] };
   const runs = lines(gh(["api", "--paginate", `repos/${repo}/commits/${head}/check-runs?per_page=100`, "--jq", ".check_runs[] | {id, name, status, conclusion, started_at, app: .app.id, url: .html_url}"]));
   const statuses = lines(gh(["api", "--paginate", `repos/${repo}/commits/${head}/status?per_page=100`, "--jq", ".statuses[] | {context, state, url: .target_url}"]));
   const d = judge({ runs, statuses, required });
-  return now === head ? d : { ...d, verdict: "pending" };
+  return prHead === head ? d : { ...d, verdict: "pending" };
 }
 
 export function wait(o) {
   const poll = Number(process.env.SHIP_CI_POLL_SECONDS ?? 30);
   const end = Date.now() + o.minutes * 60_000;
   for (let errors = 0; ; ) {
-    let d = null;
     try {
-      d = read(o);
+      const d = read(o);
       errors = 0;
+      if (d.verdict !== "pending" || Date.now() >= end) return { pr: o.pr, head: o.head, ...d };
     } catch (e) {
       if (++errors >= MAX_ERRORS || Date.now() >= end) throw e;
     }
-    if (d && (d.verdict !== "pending" || Date.now() >= end)) return { pr: o.pr, head: o.head, ...d };
     sleep(poll);
   }
 }
@@ -101,7 +100,8 @@ export function parse(argv) {
   if (!Number.isInteger(o.pr) || o.pr <= 0) throw new Error("a PR number is required");
   if (!SHA.test(o.head ?? "")) throw new Error("--head <full 40-character sha> is required");
   if (!o.mine.every((s) => SHA.test(s))) throw new Error("--mine takes a full 40-character sha");
-  if (none === o.required.length > 0) throw new Error("say which checks are required: --required <name>, repeated, or --no-required");
+  const hasRequired = o.required.length > 0;
+  if (none === hasRequired) throw new Error("say which checks are required: --required <name>, repeated, or --no-required");
   if (o.required.includes("ship")) throw new Error("ship isn't a check to wait for: leave it out of --required");
   if (!(o.minutes > 0 && o.minutes <= 120)) throw new Error("--minutes is up to 120");
   return o;
