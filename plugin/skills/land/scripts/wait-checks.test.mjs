@@ -124,6 +124,7 @@ test("cli: out of time is pending, naming what's missing or unfinished", () => {
   assert.deepEqual([r.json.verdict, r.json.missing, r.json.unfinished.map((c) => c.name)], ["pending", ["ci"], ["web"]]);
   const lag = cli(fakeGh(paths([A], [[run("ci")]])), ["--mine", A, "--required", "ci", "--minutes", "0.001"]);
   assert.equal(lag.json.verdict, "pending", "finished checks don't count while GitHub shows the old head");
+  assert.deepEqual([lag.json.unfinished, lag.json.missing], [[], []], "only the head is late: no check to name");
 });
 
 test("cli: the required checks must be said, even when there are none", () => {
