@@ -437,7 +437,7 @@ After changing a lens, `plugin/skills/pr-review/references/finding-format.md` or
 
 Editing a skill: check the new instructions against its "You must never" list and other skills' contracts, as `docs/agents/editing-skills.md` says.
 
-Shared rules the skills read live in `plugin/references/`. `plugin/references/untrusted-input.md` says how a skill handles PR, issue, commit and CI text before it writes or pushes code (field projections, git-only code, branch-name checks, rule files from the default branch); `land` and `build-spec` read it first, and `pr-review`'s `security` lens checks a diff that changes `plugin/skills/` against it.
+Shared rules the skills read live in `plugin/references/`. `plugin/references/untrusted-input.md` says how a skill handles PR, issue, commit and CI text, and fetched web pages, before it writes or pushes code (field projections, git-only code, branch-name checks, rule files from the default branch); `land` and `build-spec` read it first, and `pr-review`'s `security` lens checks a diff that changes `plugin/skills/` against it. pr-review's reviewers follow its rule 3 when they open a source.
 
 ### Cloud sessions
 

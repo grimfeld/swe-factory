@@ -33,6 +33,8 @@ test("the fallback reviewer has the same tools and source rule as the lens agent
   const { fm, body } = splitFrontMatter(readFileSync(join(ROOT, "agents/pr-lens-reviewer.md"), "utf8"));
   assert.equal(fm.tools, TOOLS);
   assert.ok(body.includes(SOURCE_RULE), "agents/pr-lens-reviewer.md must carry lens-agents.mjs's SOURCE_RULE word for word");
+  // A lens on Explore or general-purpose has neither agent's prompt: SKILL.md's brief block gives it the rule.
+  assert.ok(readFileSync(join(ROOT, "skills/pr-review/SKILL.md"), "utf8").includes(SOURCE_RULE), "SKILL.md's brief block must carry SOURCE_RULE word for word");
 });
 
 test("routingModels reads the lens rows of the routing table only", () => {

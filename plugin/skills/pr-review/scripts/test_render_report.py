@@ -357,6 +357,30 @@ class Stamp(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.path.read_text(), stamped)
 
+    def test_a_placeholder_left_after_the_stamp_is_refused(self):
+        self.write(unstamped(state([finding("F1", "minor")])))
+        run_script(self.path, "--stamp", str(self.repo))
+        for field in ("first_seen", "fixed_in"):
+            with self.subTest(field=field):
+                st = json.loads(self.path.read_text())
+                late = finding("F2", "minor")
+                late[field] = "this-run"
+                self.path.write_text(json.dumps(dict(st, findings=st["findings"] + [late])))
+                r = run_script(self.path)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("F2", r.stderr)
+                self.path.write_text(json.dumps(st))
+
+    def test_a_state_that_cannot_be_written_is_left_as_it_was(self):
+        f = finding("F1", "minor")
+        f["evidence"] = "half an emoji \ud83d"
+        self.write(unstamped(state([f])))
+        before = self.path.read_text()
+        r = run_script(self.path, "--stamp", str(self.repo))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.path.read_text(), before)
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["pr-1.json", "repo"])
+
     def test_earlier_runs_keep_their_dates(self):
         st = state()
         st["runs"].append({"date": "this-run", "ci": {"status": "passing"}, "lenses": [{"lens": "quality", "status": "ran"}]})
@@ -496,6 +520,11 @@ class ExternalClaims(unittest.TestCase):
         err = self.refused(state([self.unreachable(state="approved", reason="unattended: fix before merge")]))
         self.assertIn("F1", err)
         self.assertIn("needs-person", err)
+
+    def test_unattended_approval_with_an_option_is_refused_too(self):
+        f = self.unreachable(state="approved", reason="unattended: Pin it: pin the action by SHA")
+        f["options"] = [{"name": "Pin it", "what": "pin the action by SHA"}, {"name": "Leave it", "what": "keep the tag"}]
+        self.assertIn("needs-person", self.refused(state([f])))
 
     def test_a_person_can_approve_an_unreachable_finding(self):
         self.assertIn("approved: checked the docs myself",

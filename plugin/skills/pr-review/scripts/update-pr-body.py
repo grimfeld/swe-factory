@@ -49,7 +49,7 @@ def footer_head(section: str):
     return found[-1] if found else None
 
 
-def head_error(section: str, pr_head: str):
+def head_error(section: str, pr_head: str | None):
     """Why a review section can't go into a PR at pr_head, or None when it can."""
     head = footer_head(section)
     if head is None:
@@ -121,7 +121,9 @@ def main(argv: list[str]) -> int:
         parser.error("--head goes with --body-file; otherwise the head is read with the body")
 
     def check_head(section: str, pr_head) -> None:
-        err = head_error(section, pr_head or "") if a.markers == "pr-review" else None
+        if a.markers != "pr-review":
+            return
+        err = head_error(section, pr_head)
         if err:
             sys.exit(err)
 

@@ -178,17 +178,12 @@ class HeadCheck(unittest.TestCase):
 class PrNumberHead(unittest.TestCase):
     def test_wrong_head_leaves_the_description_unchanged(self):
         with tempfile.TemporaryDirectory() as d:
-            d = Path(d)
-            (d / "pr.json").write_text(json.dumps({"body": BODY, "head": "fff" + "0" * 37}))
-            gh = d / "gh"
-            gh.write_text(f'#!/bin/sh\ncase "$*" in *PATCH*) touch "{d}/patched";; *) cat "{d}/pr.json";; esac\n')
-            gh.chmod(0o755)
-            section = d / "s.md"
+            env = fake_gh(d, BODY, head="fff" + "0" * 37)
+            section = Path(d) / "s.md"
             section.write_text(f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->\n")
-            env = dict(os.environ, PATH=f"{d}:{os.environ['PATH']}")
             r = subprocess.run([sys.executable, str(SCRIPT), "7", str(section)], capture_output=True, text=True, env=env)
             self.assertNotEqual(r.returncode, 0)
-            self.assertFalse((d / "patched").exists())
+            self.assertFalse((Path(d) / "patch.json").exists())
 
 
 TEMPLATE = (

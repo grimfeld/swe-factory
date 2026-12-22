@@ -17,6 +17,7 @@ keep the stamp. There is no way to set "now": the clock is the only source.
 Refusals (non-zero exit, nothing written):
 - `--stamp` on a latest run whose `date` isn't `this-run`: "run already stamped".
 - no `--stamp` while the latest run's `date` is `this-run`: "run not stamped".
+- a finding still marked `this-run` once the run is stamped: it would show the wrong label.
 - `git rev-parse` fails in the `--stamp` root.
 - the latest run has no lens with status `ran`, `stale` or `unverified`: "no reviewer ran". A review
   no lens ran has no verdict to show.
@@ -27,6 +28,7 @@ Refusals (non-zero exit, nothing written):
 import argparse
 import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -41,9 +43,7 @@ SEV_LABEL = {"blocker": "Blocker", "major": "Major", "minor": "Minor", "nit": "N
 # ---------- shared view model ----------
 
 def build_view(state: dict) -> dict:
-    runs = state.get("runs") or []
-    if not runs:
-        sys.exit("state has no runs")
+    runs = state["runs"]
     run = runs[-1]
     findings = state.get("findings") or []
 
@@ -132,7 +132,7 @@ def reviewers(run: dict) -> str:
     """Every lens that reviewed the diff, marking the ones run un-synced or unverified."""
     marked = ((l["lens"], LENS_MARK.get(l.get("status"))) for l in run.get("lenses") or [])
     names = [lens + mark for lens, mark in marked if mark is not None]
-    return ", ".join(names) or "none"
+    return ", ".join(names)
 
 
 def self_review_note(run: dict):
@@ -162,6 +162,12 @@ def html_links(items: list) -> str:
                      for u in items)
 
 
+def read_suffix(d, links) -> str:
+    """The pages read for a dropped finding, as `links` (md_links or html_links) writes them; "" with none."""
+    read = urls(d.get("read"))
+    return f" (read: {links(read)})" if read else ""
+
+
 # An external claim is refuted only on a page that was read. When none of its sources could be
 # read, the finding stays open with `sources_unreachable`, marked with UNREACHABLE.
 UNSUPPORTED = "external claim not supported by a source"
@@ -169,7 +175,8 @@ UNREACHABLE = "external claim unverified: sources unreachable"
 
 
 def external_claim_error(state: dict):
-    """Why the latest run breaks that rule, or None when it doesn't."""
+    """Why the state breaks that rule: the latest run dropped an external claim with no page read, or an open
+    finding with unreachable sources carries an unattended approval. None when neither."""
     for d in state["runs"][-1].get("dropped") or []:
         if UNSUPPORTED in (d.get("reason") or "") and not any(SAFE_URL.match(u) for u in urls(d.get("read"))):
             return (f"dropped with no page read: {d.get('title', '?')}. Name the page that doesn't support the claim in `read`, "
@@ -254,7 +261,7 @@ def render_md(view) -> str:
     if run.get("dropped"):
         out += ["**Dropped after verification**", ""]
         out += [f"- {d['title']} (`{d.get('where', '')}`): {d.get('reason', '')}"
-                + (f" (read: {md_links(urls(d['read']))})" if urls(d.get("read")) else "") for d in run["dropped"]] + [""]
+                + read_suffix(d, md_links) for d in run["dropped"]] + [""]
     if view["rejected"]:
         out += ["**Rejected** (not raised again)", ""]
         out += [f"- {f['title']} · {f['id']}: {(f.get('decision') or {}).get('reason', '')}" for f in view["rejected"]] + [""]
@@ -501,10 +508,12 @@ def render_html(view) -> str:
     h += [f"<tr><td>{html.escape(l['lens'])}</td><td>{html.escape(l['status'])}</td><td>{inline(l.get('note', ''))}</td></tr>"
           for l in run.get("lenses") or []]
     h += ["</tbody></table></div>"]
-    for heading, rows in (("Dropped after verification", [(d["title"], inline(d.get("reason", "")) + (f" (read: {html_links(urls(d['read']))})" if urls(d.get("read")) else ""), d.get("where", ""))
-                                                          for d in run.get("dropped") or []]),
-                          ("Rejected (not raised again)", [(f["title"], inline((f.get("decision") or {}).get("reason", "")), f["id"]) for f in view["rejected"]]),
-                          ("Deferred", [(f["title"], inline((f.get("decision") or {}).get("reason", "")), f["id"]) for f in view["deferred"]])):
+    # Each row: title, the reason as HTML, and where or which finding.
+    reason = lambda f: inline((f.get("decision") or {}).get("reason", ""))
+    dropped = [(d["title"], inline(d.get("reason", "")) + read_suffix(d, html_links), d.get("where", "")) for d in run.get("dropped") or []]
+    rejected = [(f["title"], reason(f), f["id"]) for f in view["rejected"]]
+    deferred = [(f["title"], reason(f), f["id"]) for f in view["deferred"]]
+    for heading, rows in (("Dropped after verification", dropped), ("Rejected (not raised again)", rejected), ("Deferred", deferred)):
         if rows:
             h += [f"<div><h3>{heading}</h3><ul class=\"list\">"]
             h += [f"<li>{inline(t)} <span class=\"fid\">{html.escape(ref)}</span><br><span class=\"sub\">{r}</span></li>" for t, r, ref in rows]
@@ -574,14 +583,21 @@ def main(argv: list) -> int:
         stamp(state, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), head)
     elif unstamped:
         sys.exit("run not stamped: pass --stamp <REVIEW_ROOT> on the run's first render")
+    else:
+        left = [f["id"] for f in state.get("findings") or [] if PLACEHOLDER in (f.get("first_seen"), f.get("fixed_in"))]
+        if left:
+            sys.exit(f"{PLACEHOLDER} left after the stamp on {', '.join(left)}: copy the run's date ({runs[-1]['date']})")
     view = build_view(state)
-    # Render everything before writing anything, so a state that can't be rendered isn't stamped.
-    outputs = [(path.with_suffix(".md"), render_md(view)), (path.with_suffix(".html"), render_html(view)),
-               (path.with_suffix(".pr.md"), render_pr(view))]
+    # Render and encode everything before writing anything, so a state that can't be isn't stamped.
+    outputs = [(path.with_suffix(".md"), render_md(view).encode()), (path.with_suffix(".html"), render_html(view).encode()),
+               (path.with_suffix(".pr.md"), render_pr(view).encode())]
     if a.stamp is not None:
-        path.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n")
-    for out, text in outputs:
-        out.write_text(text)
+        saved = (json.dumps(state, indent=2, ensure_ascii=False) + "\n").encode()
+        tmp = path.with_suffix(".json.tmp")  # replaced in one step: the state is the only copy of every decision
+        tmp.write_bytes(saved)
+        os.replace(tmp, path)
+    for out, data in outputs:
+        out.write_bytes(data)
     print("\n".join(str(out) for out, _ in outputs))
     return 0
 
