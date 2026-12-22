@@ -17,6 +17,9 @@ BODY = (
     "Trailing text  \n"
 )
 
+FOOT = "<sub>pr-review · head `abc1234` · 2026-11-24 10:00 UTC · reviewers: quality</sub>"
+HEAD = "abc1234" + "0" * 33
+
 
 class BodyFileHelpers:
     def setUp(self):
@@ -39,9 +42,9 @@ class BodyFileHelpers:
 class BodyFile(BodyFileHelpers, unittest.TestCase):
     def test_replaces_review_section_and_keeps_the_rest_byte_identical(self):
         body = self.write("body.md", BODY)
-        section = self.write("s.md", "<!-- pr-review:start -->\n## Review\nnew review\n<!-- pr-review:end -->\n")
-        out = self.run_script("--body-file", body, section)
-        self.assertEqual(out, BODY.replace("old review", "new review"))
+        section = self.write("s.md", f"<!-- pr-review:start -->\n## Review\nnew review\n{FOOT}\n<!-- pr-review:end -->\n")
+        out = self.run_script("--body-file", body, "--head", HEAD, section)
+        self.assertEqual(out, BODY.replace("old review", f"new review\n{FOOT}"))
 
     def test_named_markers_splice_only_their_section(self):
         body = self.write("body.md", BODY)
@@ -57,21 +60,21 @@ class BodyFile(BodyFileHelpers, unittest.TestCase):
 
     def test_markers_absent_appends_the_section(self):
         body = self.write("body.md", "Closes #7\n\nIntro.\n")
-        section = self.write("s.md", "<!-- pr-review:start -->\nreview\n<!-- pr-review:end -->\n")
-        out = self.run_script("--body-file", body, section)
-        self.assertEqual(out, "Closes #7\n\nIntro.\n\n<!-- pr-review:start -->\nreview\n<!-- pr-review:end -->\n")
+        section = self.write("s.md", f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->\n")
+        out = self.run_script("--body-file", body, "--head", HEAD, section)
+        self.assertEqual(out, f"Closes #7\n\nIntro.\n\n<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->\n")
 
     def test_empty_body_gets_the_section(self):
         body = self.write("body.md", "")
-        section = self.write("s.md", "<!-- pr-review:start -->\nreview\n<!-- pr-review:end -->")
-        self.assertEqual(self.run_script("--body-file", body, section),
-                         "<!-- pr-review:start -->\nreview\n<!-- pr-review:end -->\n")
+        section = self.write("s.md", f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->")
+        self.assertEqual(self.run_script("--body-file", body, "--head", HEAD, section),
+                         f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->\n")
 
     def test_end_marker_before_start_is_not_used(self):
         body = self.write("body.md", "<!-- pr-review:end -->\nkeep\n<!-- pr-review:start -->\nold\n<!-- pr-review:end -->\n")
-        section = self.write("s.md", "<!-- pr-review:start -->\nnew\n<!-- pr-review:end -->")
-        self.assertEqual(self.run_script("--body-file", body, section),
-                         "<!-- pr-review:end -->\nkeep\n<!-- pr-review:start -->\nnew\n<!-- pr-review:end -->\n")
+        section = self.write("s.md", f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->")
+        self.assertEqual(self.run_script("--body-file", body, "--head", HEAD, section),
+                         f"<!-- pr-review:end -->\nkeep\n<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->\n")
 
     def test_try_it_goes_above_decisions_the_first_time(self):
         body = self.write("body.md", BODY)
@@ -97,6 +100,28 @@ class BodyFile(BodyFileHelpers, unittest.TestCase):
         out = self.run_script("--markers", "build:try-it", "--before", "build:decisions", "--body-file", body, section)
         self.assertEqual(out, "Closes #7\n\nIntro.\n\n<!-- build:try-it:start -->\n## Try it\nsteps\n<!-- build:try-it:end -->\n")
 
+    def refused(self, *args):
+        env = dict(os.environ, PATH="")
+        r = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, b"")
+        return r.stderr.decode()
+
+    def test_wrong_head_is_refused(self):
+        body = self.write("body.md", BODY)
+        section = self.write("s.md", f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->")
+        self.assertIn("head abc1234", self.refused("--body-file", body, "--head", "def5678" + "0" * 33, section))
+
+    def test_missing_head_is_refused(self):
+        body = self.write("body.md", BODY)
+        section = self.write("s.md", f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->")
+        self.assertIn("--head", self.refused("--body-file", body, section))
+
+    def test_section_without_footer_is_refused(self):
+        body = self.write("body.md", BODY)
+        section = self.write("s.md", "<!-- pr-review:start -->\n## Review\nhand typed\n<!-- pr-review:end -->")
+        self.assertIn("no pr-review footer", self.refused("--body-file", body, "--head", HEAD, section))
+
     def test_body_file_with_extra_argument_is_a_usage_error(self):
         r = subprocess.run([sys.executable, str(SCRIPT), "--body-file", "x", "a", "b"], capture_output=True)
         self.assertEqual(r.returncode, 2)
@@ -108,9 +133,9 @@ class PrNumber(unittest.TestCase):
     def test_markers_reach_the_patch(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            (d / "body.txt").write_text(BODY)
+            (d / "pr.json").write_text(json.dumps({"body": BODY, "head": HEAD}))
             gh = d / "gh"
-            gh.write_text(f'#!/bin/sh\ncase "$*" in *PATCH*) cat > "{d}/patch.json";; *) cat "{d}/body.txt";; esac\n')
+            gh.write_text(f'#!/bin/sh\ncase "$*" in *PATCH*) cat > "{d}/patch.json";; *) cat "{d}/pr.json";; esac\n')
             gh.chmod(0o755)
             section = d / "s.md"
             section.write_text("## Decisions\n- new decision\n")
@@ -122,6 +147,50 @@ class PrNumber(unittest.TestCase):
             self.assertEqual(sent, BODY.rstrip("\n").replace("- old decision", "- new decision"))
 
 
+class HeadCheck(unittest.TestCase):
+    """The head and footer checks as pure functions, with no gh."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("update_pr_body", SCRIPT)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+
+    def test_footer_head_is_read(self):
+        self.assertEqual(self.mod.footer_head(f"x\n{FOOT}\n"), "abc1234")
+        self.assertIsNone(self.mod.footer_head("## Review\nno footer"))
+
+    def test_prefix_of_the_pr_head_passes(self):
+        self.assertIsNone(self.mod.head_error(FOOT, HEAD))
+
+    def test_other_head_fails(self):
+        self.assertIn("review the current head", self.mod.head_error(FOOT, "abc1235" + "0" * 33))
+
+    def test_unknown_or_placeholder_head_fails(self):
+        self.assertIsNotNone(self.mod.head_error(FOOT, ""))
+        self.assertIsNotNone(self.mod.head_error(FOOT.replace("abc1234", "?"), HEAD))
+
+    def test_no_footer_fails(self):
+        self.assertIn("no pr-review footer", self.mod.head_error("## Review\n", HEAD))
+
+
+class PrNumberHead(unittest.TestCase):
+    def test_wrong_head_leaves_the_description_unchanged(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "pr.json").write_text(json.dumps({"body": BODY, "head": "fff" + "0" * 37}))
+            gh = d / "gh"
+            gh.write_text(f'#!/bin/sh\ncase "$*" in *PATCH*) touch "{d}/patched";; *) cat "{d}/pr.json";; esac\n')
+            gh.chmod(0o755)
+            section = d / "s.md"
+            section.write_text(f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->\n")
+            env = dict(os.environ, PATH=f"{d}:{os.environ['PATH']}")
+            r = subprocess.run([sys.executable, str(SCRIPT), "7", str(section)], capture_output=True, text=True, env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse((d / "patched").exists())
+
+
 TEMPLATE = (
     "## What to build\r\nStuff.  \n\n"
     "<!-- Below this line: filled in by the agent -->\n"
@@ -130,14 +199,14 @@ TEMPLATE = (
 SLICE = "<!-- slice:start -->\n## Slicing\n- new slice\n<!-- slice:end -->\n"
 
 
-def fake_gh(d, body):
-    """A gh stub on PATH: records its args, serves `body` for GETs, saves the PATCH payload."""
+def fake_gh(d, body, head=HEAD):
+    """A gh stub on PATH: records its args, serves `body` and `head` for GETs, saves the PATCH payload."""
     d = Path(d)
-    (d / "body.txt").write_bytes(body.encode())
+    (d / "pr.json").write_text(json.dumps({"body": body, "head": head}))
     gh = d / "gh"
     gh.write_text(
         f'#!/bin/sh\necho "$*" >> "{d}/args.txt"\n'
-        f'case "$*" in *PATCH*) cat > "{d}/patch.json";; *) cat "{d}/body.txt";; esac\n')
+        f'case "$*" in *PATCH*) cat > "{d}/patch.json";; *) cat "{d}/pr.json";; esac\n')
     gh.chmod(0o755)
     return dict(os.environ, PATH=f"{d}:{os.environ['PATH']}")
 
@@ -200,9 +269,17 @@ class Issue(unittest.TestCase):
         self.assertTrue(sent.startswith("Intro\n\n## Notes"))
         self.assertIn("<!-- Below this line -->\n<!-- slice:start -->", sent)
 
+    def test_an_issue_takes_no_review_section(self):
+        env = fake_gh(self.d, "Intro\n", head=None)
+        (self.d / "s.md").write_text(FOOT)
+        r = subprocess.run([sys.executable, str(SCRIPT), "--issue", "9", str(self.d / "s.md")],
+                           capture_output=True, text=True, env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((self.d / "patch.json").exists())
+
     def test_slicing_is_left_alone_for_other_markers(self):
         body = "## Slicing\nkeep\n"
-        self.run_script(body, "<!-- pr-review:start -->\nr\n<!-- pr-review:end -->", "9")
+        self.run_script(body, f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->", "9")
         self.assertIn("## Slicing\nkeep", self.sent())
 
     def test_resplice_keeps_one_slicing_section(self):
@@ -222,8 +299,8 @@ class BodyFileSlice(BodyFileHelpers, unittest.TestCase):
 
     def test_template_line_is_ignored_for_other_markers(self):
         text = "Intro\n<!-- Below this line, x -->\nTail\n"
-        section = "<!-- pr-review:start -->\nr\n<!-- pr-review:end -->"
-        out = self.run_script("--body-file", self.write("b.md", text), self.write("s.md", section))
+        section = f"<!-- pr-review:start -->\n{FOOT}\n<!-- pr-review:end -->"
+        out = self.run_script("--head", HEAD, "--body-file", self.write("b.md", text), self.write("s.md", section))
         self.assertEqual(out, text + "\n" + section + "\n")
 
     def test_issue_number_must_be_a_positive_integer(self):
@@ -242,9 +319,9 @@ class BodyFileSlice(BodyFileHelpers, unittest.TestCase):
         body = ("Intro\n<!-- build:decisions:start -->\n## Decisions\n- d\n<!-- build:decisions:end -->\n"
                 "<!-- build:notes:start -->\n## Environment notes\n- n  \n<!-- build:notes:end -->\n"
                 "<!-- pr-review:start -->\nold\n<!-- pr-review:end -->\n")
-        section = self.write("s.md", "<!-- pr-review:start -->\nnew\n<!-- pr-review:end -->")
-        out = self.run_script("--body-file", self.write("b.md", body), section)
-        self.assertEqual(out, body.replace("old", "new"))
+        section = self.write("s.md", f"<!-- pr-review:start -->\nnew\n{FOOT}\n<!-- pr-review:end -->")
+        out = self.run_script("--head", HEAD, "--body-file", self.write("b.md", body), section)
+        self.assertEqual(out, body.replace("old", f"new\n{FOOT}"))
 
 
 if __name__ == "__main__":
