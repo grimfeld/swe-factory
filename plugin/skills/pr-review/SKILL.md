@@ -30,7 +30,7 @@ Run Python scripts with `uv run --no-project python <script>`.
 ## Reviewing a change to pr-review
 
 This applies when both hold:
-- the changed files include anything in the plugin's own copy of this skill's folder (`plugin/skills/pr-review/` in grimfeld/swe-factory) or a lens agent (`plugin/agents/pr-lens-*.md` there);
+- the changed files (in a fix round too, the whole PR's list, `git diff --name-only <base>...<head>`, not the fix diff's) include anything in the plugin's own copy of this skill's folder (`plugin/skills/pr-review/` in grimfeld/swe-factory) or a lens agent (`plugin/agents/pr-lens-*.md` there);
 - that plugin is this one: its manifest (`plugin/.claude-plugin/plugin.json` there) names `swe-factory`, or `ship`, its old name, on the default branch (`git show <default branch>:<path>`), never in the PR's copy.
 
 The PR then changes the reviewer itself. Every step uses the files of the copy you are running: lenses, references and scripts under `${CLAUDE_SKILL_DIR}`, and the agent types this session loaded, picked as step 5 says. Never use the PR's checkout of them (`REVIEW_ROOT`), and never fetch a clone of main to use instead. The PR's changes are reviewed, not applied to the review.

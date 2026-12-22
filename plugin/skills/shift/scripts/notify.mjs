@@ -90,11 +90,11 @@ export function refuseWhileFailing(cmd, notified) {
 // the owner about each `decision`, and recover.mjs recovers only a dependency and the three
 // mechanical causes, never a decision or anything `owner`. A decision wins over every mechanical
 // pattern: build-spec names a crucial question by its category ("crucial (<category>)"), and
-// pr-review's needs-person findings say "crucial", the spec line they contradict, or a sign-off.
+// pr-review's needs-person findings say "crucial", the spec line they contradict, a sign-off, or "sources unreachable".
 // Then a dependency, the owner's own (empty, the environment, which #308 routes, a session check,
 // a refused resume), the mechanical causes, and anything else is the owner's. The reason only
 // selects a cause: its text is never passed on as guidance.
-const DECISION = /\bcrucial\b|\bdecisions?\b|\bdecide\b|needs-person|needs a person|contradicts the spec|sign-off|\bquestion\b|\bchoose\b/i;
+const DECISION = /\bcrucial\b|\bdecisions?\b|\bdecide\b|needs-person|needs a person|contradicts the spec|sources unreachable|sign-off|\bquestion\b|\bchoose\b/i;
 export function stuckCause(reason) {
   const r = String(reason ?? "");
   if (DECISION.test(r)) return { cause: "decision" };
@@ -148,7 +148,7 @@ export function decisionKind(reason) {
   const r = String(reason ?? "");
   const category = decisionCategory(r);
   if (/sign-off/i.test(r)) return { kind: "sign-off", category };
-  if (/needs-person|needs a person/i.test(r)) return { kind: "finding", category };
+  if (/needs-person|needs a person|sources unreachable/i.test(r)) return { kind: "finding", category };
   if (/\bcrucial\b/i.test(r)) return { kind: "question", category };
   return { kind: "decision", category: null };
 }
