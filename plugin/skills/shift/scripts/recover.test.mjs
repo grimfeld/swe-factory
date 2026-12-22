@@ -49,6 +49,8 @@ const REASONS = [
   ["needs-person finding: auth change", "decision", true],
   ["review head mismatch; a decision on the API shape", "decision", true],
   ["question: drop the old table?", "decision", true],
+  ["external claim unverified: sources unreachable", "decision", true],
+  ["CI still failing; F2: external claim unverified: sources unreachable", "decision", true],
   ["red check after the fix rounds: lint", "red-check", false],
   ["CI still failing after two fix rounds", "red-check", false],
   ["review head mismatch: 2 unreviewed commits", "head-mismatch", false],

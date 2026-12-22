@@ -183,6 +183,15 @@ test("push: the message names the real kind of wait: a crucial question, a revie
   assert.equal(push("crucial (security and access): needs sign-off"), "Decide acme/app#4: a sign-off (security and access) waits on the Ship dashboard.");
   assert.equal(push("choose between the two layouts"), "Decide acme/app#4: a decision waits on the Ship dashboard.");
   assert.deepEqual(decisionKind("contradicts the spec's 'x': needs a person"), { kind: "finding", category: null });
+  assert.deepEqual(decisionKind("external claim unverified: sources unreachable"), { kind: "finding", category: null });
+  for (const r of ["finding F2 contradicts the spec: not fixed", "finding F2 contradicts the spec's 'no new deps': not fixed"]) {
+    assert.deepEqual(decisionKind(r), { kind: "finding", category: null }, r);
+    assert.equal(isDecision(r), true, r);
+  }
+  // stuck.md's fixed wordings, with the category a crucial one ends with.
+  assert.deepEqual(decisionKind("finding F2 needs sign-off: crucial (security and access)"), { kind: "sign-off", category: "security and access" });
+  assert.deepEqual(decisionKind("finding F2 needs a person: crucial (data)"), { kind: "finding", category: "data" });
+  assert.deepEqual(decisionKind("finding F2 needs a person: sources unreachable: crucial (data)"), { kind: "finding", category: "data" });
 });
 
 test("push: one per failing-login episode, as the desktop notification", () => {
