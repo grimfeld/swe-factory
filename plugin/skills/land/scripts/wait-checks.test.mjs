@@ -119,6 +119,19 @@ test("cli: a passing read error is retried", () => {
   assert.equal(cli(fakeGh(paths([B], [{ fail: "HTTP 503" }, { fail: "HTTP 503" }, [run("ci")]])), ["--required", "ci"]).json.verdict, "green");
 });
 
+test("cli: only failed reads in a row end the wait", () => {
+  const down = Array(3).fill({ fail: "HTTP 503" });
+  const r = cli(fakeGh(paths([B], [...down, [run("ci", null)], ...down, [run("ci")]])), ["--required", "ci"]);
+  assert.equal(r.json?.verdict, "green", r.stderr);
+});
+
+test("cli: with no required checks, no check yet isn't green until the grace period ends", () => {
+  const late = cli(fakeGh(paths([B], [[], [run("ci", "failure")]], [[status("ship", "pending")]])), ["--no-required"]);
+  assert.equal(late.json.verdict, "red", "CI registered after the first read");
+  const never = cli(fakeGh(paths([B], [[]], [[status("ship", "pending")]])), ["--no-required", "--minutes", "0.001"]);
+  assert.equal(never.json.verdict, "green", "no CI");
+});
+
 test("cli: out of time is pending, naming what's missing or unfinished", () => {
   const r = cli(fakeGh(paths([B], [[run("web", null)]])), ["--required", "ci", "--minutes", "0.001"]);
   assert.deepEqual([r.json.verdict, r.json.missing, r.json.unfinished.map((c) => c.name)], ["pending", ["ci"], ["web"]]);
@@ -130,7 +143,7 @@ test("cli: out of time is pending, naming what's missing or unfinished", () => {
 test("cli: the required checks must be said, even when there are none", () => {
   const gh = fakeGh(paths([B], [[]]));
   assert.match(cli(gh, []).stderr, /--required .* or --no-required/);
-  assert.equal(cli(gh, ["--no-required"]).json.verdict, "green");
+  assert.equal(cli(gh, ["--no-required", "--minutes", "0.001"]).json.verdict, "green");
   assert.equal(cli(gh, ["--required", "ci", "--no-required"]).status, 1);
   assert.equal(cli(gh, ["--required"]).status, 1);
   assert.equal(cli(gh, ["--required", "ship"]).status, 1, "ship is never waited for");
