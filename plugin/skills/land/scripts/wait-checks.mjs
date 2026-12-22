@@ -11,7 +11,9 @@
 //
 //   --repo <owner/repo> <pr> --head <sha> (--required <name> … | --no-required) [--mine <sha> …] [--minutes 30]
 //     --required     a check shipping.md's "Checks" requires, as named there, other than `ship`; repeat it for each.
-//     --no-required  it requires none: ends once the head shows and any check on it has finished.
+//     --no-required  it requires none: ends once the head shows and any check on it has finished. No check at all is
+//                    "pending" for the first 2 minutes (or --minutes, if shorter), as CI may not have registered yet,
+//                    then "green".
 //     --mine         a head that isn't someone else's push: the one the PR started from, or an earlier push of land's.
 //     Prints {pr, head, verdict, failing, unfinished, missing}, a check being {name, kind, id, result, url}:
 //       "green":          every required check is there and every check finished and passed;
@@ -32,6 +34,7 @@ const SAFE_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
 const PASSING = ["success", "neutral", "skipped"];
 const MAX_ERRORS = 5;
+const NONE_GRACE_MS = 2 * 60_000;
 
 // The runs that count: the latest per name, app and check suite. Two workflows can each have a job of the same name, all
 // under the GitHub Actions app, so one suite's pass never hides another's failure. Only a cancelled run is dropped, when a
@@ -62,25 +65,30 @@ function gh(args) {
 const lines = (out) => out.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
 
-function read({ repo, pr, head, required, mine }) {
+// One look at the PR. `grace`: having no check yet still means CI may be about to register.
+function read({ repo, pr, head, required, mine }, grace) {
   const prHead = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{sha: .head.sha}"])).sha;
   if (prHead !== head && !mine.includes(prHead)) return { verdict: "branch-changed", failing: [], unfinished: [], missing: [] };
   const runs = lines(gh(["api", "--paginate", `repos/${repo}/commits/${head}/check-runs?per_page=100`, "--jq", ".check_runs[] | {id, name, status, conclusion, started_at, app: .app.id, suite: .check_suite.id, url: .html_url}"]));
   const statuses = lines(gh(["api", "--paginate", `repos/${repo}/commits/${head}/status?per_page=100`, "--jq", ".statuses[] | {context, state, url: .target_url}"]));
   const d = judge({ runs, statuses, required });
-  return prHead === head ? d : { ...d, verdict: "pending" };
+  const none = !runs.length && statuses.every((s) => s.context === "ship");
+  return prHead !== head || (none && grace) ? { ...d, verdict: "pending" } : d;
 }
 
 export function wait(o) {
   const poll = Number(process.env.SHIP_CI_POLL_SECONDS ?? 30);
-  const end = Date.now() + o.minutes * 60_000;
+  const start = Date.now();
+  const end = start + o.minutes * 60_000;
+  const noneBy = Math.min(start + NONE_GRACE_MS, end);
   for (let errors = 0; ; ) {
+    const now = Date.now(); // one time for both limits, so the last read is never within the grace period
     try {
-      const d = read(o);
+      const d = read(o, now < noneBy);
       errors = 0;
-      if (d.verdict !== "pending" || Date.now() >= end) return { pr: o.pr, head: o.head, ...d };
+      if (d.verdict !== "pending" || now >= end) return { pr: o.pr, head: o.head, ...d };
     } catch (e) {
-      if (++errors >= MAX_ERRORS || Date.now() >= end) throw e;
+      if (++errors >= MAX_ERRORS || now >= end) throw e;
     }
     sleep(poll);
   }
