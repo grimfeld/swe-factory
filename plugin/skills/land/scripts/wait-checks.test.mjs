@@ -1,0 +1,115 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, chmodSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { judge, latest } from "./wait-checks.mjs";
+
+const script = join(dirname(fileURLToPath(import.meta.url)), "wait-checks.mjs");
+const A = "a".repeat(40), B = "b".repeat(40), X = "f".repeat(40);
+const run = (name, conclusion = "success", over = {}) =>
+  ({ id: 1, name, status: conclusion ? "completed" : "in_progress", conclusion, started_at: "2026-12-22T10:00:00Z", app: 1, url: `https://x/${name}`, ...over });
+const status = (context, state) => ({ context, state, url: null });
+
+test("latest: a check is its latest run; another app's run of the same name is another check", () => {
+  const runs = [run("ci", "success", { id: 2, started_at: "2026-12-22T10:05:00Z" }), run("ci", "cancelled"), run("ci", "failure", { app: 9 })];
+  assert.deepEqual(latest(runs).map((r) => [r.app, r.conclusion]), [[1, "success"], [9, "failure"]]);
+  assert.equal(latest([run("ci"), run("ci", null, { id: 3, started_at: null })])[0].status, "in_progress", "a rerun not started yet counts as the latest");
+});
+
+test("judge: green needs every required check there and everything finished; ship never counts", () => {
+  const j = (runs, statuses = [], required = ["ci"]) => judge({ runs, statuses, required });
+  assert.equal(j([run("ci"), run("dependabot", "skipped"), run("lint", "neutral")], [status("ship", "pending"), status("Vercel", "success")]).verdict, "green");
+  assert.equal(j([run("ci"), run("web", null)]).verdict, "pending");
+  assert.equal(j([run("ci")], [status("Vercel", "pending")]).verdict, "pending");
+  assert.deepEqual(j([run("lint")]).missing, ["ci"], "a required check that hasn't appeared isn't finished");
+  assert.equal(j([run("lint")]).verdict, "pending");
+  assert.equal(j([], [status("ci", "success")]).verdict, "green", "a required check may be a status");
+  assert.equal(j([], [], []).verdict, "green", "no CI");
+});
+
+test("judge: red names each failing check, once all have finished", () => {
+  for (const c of ["failure", "cancelled", "timed_out", "action_required"]) assert.equal(judge({ runs: [run("ci", c)], statuses: [], required: ["ci"] }).verdict, "red", c);
+  const d = judge({ runs: [run("ci"), run("web", "failure")], statuses: [status("Vercel", "error")], required: ["ci"] });
+  assert.deepEqual([d.verdict, d.failing.map((c) => c.name)], ["red", ["web", "Vercel"]]);
+  assert.equal(judge({ runs: [run("web", "failure"), run("ci", null)], statuses: [], required: ["ci"] }).verdict, "pending");
+});
+
+// A gh whose answers per path are a list, one per call, the last repeating. {fail: "…"} exits 1.
+function fakeGh(map) {
+  const dir = mkdtempSync(join(tmpdir(), "wait-checks-"));
+  const file = join(dir, "map.json"), log = join(dir, "log"), bin = join(dir, "gh");
+  writeFileSync(file, JSON.stringify(map));
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(2);
+const path = args.find((a) => a.startsWith("repos/"));
+const before = fs.existsSync(${JSON.stringify(log)}) ? fs.readFileSync(${JSON.stringify(log)}, "utf8").split("\\n").filter((l) => l && JSON.parse(l).includes(path)).length : 0;
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const answers = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8"))[path] ?? [{ fail: "HTTP 404: " + path }];
+const v = answers[Math.min(before, answers.length - 1)];
+if (v.fail) { process.stderr.write(v.fail); process.exit(1); }
+process.stdout.write(Array.isArray(v) ? v.map((x) => JSON.stringify(x)).join("\\n") : JSON.stringify(v));
+`);
+  chmodSync(bin, 0o755);
+  return { bin, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []) };
+}
+const R = "repos/acme/app";
+const paths = (heads, runs, statuses = [[]]) => ({
+  [`${R}/pulls/12`]: heads.map((sha) => (typeof sha === "string" ? { sha } : sha)),
+  [`${R}/commits/${B}/check-runs?per_page=100`]: runs,
+  [`${R}/commits/${B}/status?per_page=100`]: statuses,
+});
+const cli = (gh, args, env = {}) => {
+  const r = spawnSync("node", [script, "--repo", "acme/app", "12", "--head", B, ...args], { encoding: "utf8", timeout: 20_000, env: { ...process.env, SHIP_GH: gh.bin, SHIP_CI_POLL_SECONDS: "0", ...env } });
+  return { ...r, json: r.status === 0 ? JSON.parse(r.stdout) : null };
+};
+
+test("cli: waits for the pushed head to show and its checks to finish, then green", () => {
+  const gh = fakeGh(paths([A, B], [[], [run("ci", null)], [run("ci")]], [[status("ship", "pending")]]));
+  const r = cli(gh, ["--mine", A, "--required", "ci"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual([r.json.pr, r.json.head, r.json.verdict], [12, B, "green"]);
+  for (const c of gh.calls()) assert.ok(c.includes("--jq"), `projected: ${c.join(" ")}`);
+});
+
+test("cli: a head that is neither the pushed one nor ours ends the wait", () => {
+  assert.equal(cli(fakeGh(paths([X], [[run("ci")]])), ["--mine", A, "--required", "ci"]).json.verdict, "branch-changed");
+});
+
+test("cli: red gives the failing check's link and id", () => {
+  const r = cli(fakeGh(paths([B], [[run("ci", "failure", { id: 77 })]])), ["--required", "ci"]);
+  assert.equal(r.json.verdict, "red");
+  assert.deepEqual(r.json.failing, [{ name: "ci", kind: "check", id: 77, result: "failure", url: "https://x/ci" }]);
+});
+
+test("cli: checks that can't be read fail the wait with gh's error, never a silent wait", () => {
+  const r = cli(fakeGh(paths([B], [{ fail: "flag needs an argument: 'q' in -q" }])), ["--required", "ci"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^wait-checks: .*flag needs an argument/);
+});
+
+test("cli: a passing read error is retried", () => {
+  assert.equal(cli(fakeGh(paths([B], [{ fail: "HTTP 503" }, { fail: "HTTP 503" }, [run("ci")]])), ["--required", "ci"]).json.verdict, "green");
+});
+
+test("cli: out of time is pending, naming what's missing or unfinished", () => {
+  const r = cli(fakeGh(paths([B], [[run("web", null)]])), ["--required", "ci", "--minutes", "0.001"]);
+  assert.deepEqual([r.json.verdict, r.json.missing, r.json.unfinished.map((c) => c.name)], ["pending", ["ci"], ["web"]]);
+  const lag = cli(fakeGh(paths([A], [[run("ci")]])), ["--mine", A, "--required", "ci", "--minutes", "0.001"]);
+  assert.equal(lag.json.verdict, "pending", "finished checks don't count while GitHub shows the old head");
+});
+
+test("cli: the required checks must be said, even when there are none", () => {
+  const gh = fakeGh(paths([B], [[]]));
+  assert.match(cli(gh, []).stderr, /--required .* or --no-required/);
+  assert.equal(cli(gh, ["--no-required"]).json.verdict, "green");
+  assert.equal(cli(gh, ["--required", "ci", "--no-required"]).status, 1);
+  assert.equal(cli(gh, ["--required"]).status, 1);
+  assert.equal(cli(gh, ["--required", "ship"]).status, 1, "ship is never waited for");
+  assert.equal(cli(gh, ["--reqired", "ci"]).status, 1, "an unknown flag is an error");
+  assert.equal(cli(gh, ["--required", "ci", "--mine", "abc"]).status, 1);
+  assert.equal(cli(gh, ["--required", "ci", "--minutes", "x"]).status, 1);
+});

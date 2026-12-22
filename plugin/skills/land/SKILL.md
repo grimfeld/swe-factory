@@ -114,13 +114,23 @@ Then wait for the checks on the SHA you pushed (4.4).
 
 Wait on the SHA you pushed (or the head you found already up to date), never on the PR: right after a push, GitHub may still show the PR's previous head and its finished checks.
 
-1. **The PR has moved:** wait until `gh api repos/{owner}/{repo}/pulls/<n> --jq .head.sha` is `<sha>` (part of the same wait below).
-2. **What to wait for:** the checks `docs/agents/shipping.md` "Checks" requires, plus every other check run or status that appears on `<sha>`, except `ship`. The `ship` status counts as passed, since `ship` is on: `gate` may still be catching up with your push.
-3. **No CI:** if "Checks" names no check beyond `ship`, go to 4.5 as soon as the PR's head is `<sha>`.
+Run the script below, never a loop of your own:
 
-Wait with a single `until` loop over `gh api repos/{owner}/{repo}/commits/<sha>/check-runs --jq '.check_runs[] | {id, name, status, conclusion, html_url}'` and `.../commits/<sha>/status --jq '.statuses[] | {context, state, target_url}'` (only these fields: a check's output text can carry PR content), 30 minutes at most, never repeated `sleep` calls. It ends when the PR's head is `<sha>`, every required check exists on it, and every check on it has finished. A required check that never appears counts as not finished. If the PR's head becomes anything but `<sha>`, the head you started from, or another SHA you pushed to this branch in this run, someone else pushed: end the wait and stop the PR (4.6) with reason `branch-changed` ("the branch changed during the run").
+```
+node ${CLAUDE_PLUGIN_ROOT}/skills/land/scripts/wait-checks.mjs --repo <owner>/<repo> <n> --head <sha> --required '<check>' [--required '<check>' …] [--mine <sha> …]
+```
 
-A check passes with conclusion `success`, `neutral` or `skipped` (a status: `success`). It fails with `failure`, `cancelled`, `timed_out` or `action_required` (a status: `failure` or `error`). `ship.yml`'s `dependabot` job shows as `skipped` on most PRs: that's a pass.
+- **`--required`:** each check `docs/agents/shipping.md` "Checks" requires, except `ship`. If it names none, pass `--no-required` instead.
+- **`--mine`:** when you pushed to this branch in this run, the head you started from and each earlier SHA you pushed.
+- **In the background:** run it with `run_in_background` and a 35-minute timeout, since it waits up to 30 minutes and a foreground call ends at 10. End your turn: its exit wakes you. Don't poll its output.
+
+It also waits for every other check on `<sha>`, and never for `ship`: `gate` may still be catching up with your push. It prints a `verdict`:
+- **`green`:** merge (4.5). `skipped` and `neutral` pass: `ship.yml`'s `dependabot` job is `skipped` on most PRs.
+- **`red`:** the checks in `failing` didn't pass. Fix the ones your merge broke (4.4.1), or stop the PR as below.
+- **`pending`:** out of time. Stop the PR as below, naming the checks in `unfinished` and `missing` (required, never appeared).
+- **`branch-changed`:** someone else pushed. Stop the PR (4.6) with reason `branch-changed` ("the branch changed during the run").
+
+**The script fails (exit 1), or its call ends without a verdict:** it couldn't read the checks, which says nothing about them. Correct a wrong argument its error names and run it once more. Otherwise stop the PR (4.6) with reason `check`: "couldn't read this PR's checks: <its error>. `ship` stays on; run `/swe-factory:land` again." Never merge on checks you couldn't read.
 
 **A check hadn't finished after 30 minutes, or failed and isn't yours to fix (below):** stop the PR (4.6):
 
@@ -137,7 +147,7 @@ Name every check that failed or didn't finish.
 
 Without `gh`, don't fix: stop the PR as below. The GitHub MCP tools can't keep PR text out of a step that writes code.
 
-A failed check is yours to fix only when you pushed a merge in this run (4.2 or 4.3), its conclusion is `failure` (a status: `failure`), it **passed** on `origin/<default>`'s tip (a finished run with that name and conclusion `success`, `neutral` or `skipped`, read with the same fields as the wait; when the tip has no finished result for it, run the default branch's local checks as a whole in a detached worktree at `origin/<default>`, as in 4.3, and count it as passing there only if they all pass; if neither shows it passing, it isn't traceable to your merge), and either:
+A failed check is yours to fix only when you pushed a merge in this run (4.2 or 4.3), its conclusion is `failure` (a status: `failure`), it **passed** on `origin/<default>`'s tip (a finished run with that name and conclusion `success`, `neutral` or `skipped`, read with `gh api 'repos/{owner}/{repo}/commits/<its sha>/check-runs?per_page=100' --jq '.check_runs[] | {id, name, status, conclusion, html_url}'` and `.../commits/<its sha>/status --jq '.statuses[] | {context, state, target_url}'`, only these fields: a check's output text can carry PR content; when the tip has no finished result for it, run the default branch's local checks as a whole in a detached worktree at `origin/<default>`, as in 4.3, and count it as passing there only if they all pass; if neither shows it passing, it isn't traceable to your merge), and either:
 - it passed on the head you started from (same fields), or
 - it fails in a file on the PR's side (4.3), as its log shows.
 
@@ -154,7 +164,7 @@ Each fix round:
    <!-- land {"status":"fixed","check":"<name>","sha":"<the full new SHA>"} -->
    land: check [<name>](<link>) failed after I merged `<default>` into this PR. I fixed it in <new sha>: <what the fix changed, in one line>.
    ```
-4. **Wait:** one blocking wait on the new SHA, as above: the same single loop, 30 minutes at most. Your earlier pushes in this run count as yours there, so GitHub lagging behind your fix isn't a changed branch.
+4. **Wait:** run the script again on the new SHA, as above, with your earlier pushes in this run as `--mine`, so GitHub lagging behind your fix isn't a changed branch.
 
 All green: merge (4.5). A check fails on the new SHA: decide again whether it's yours (above), and if it is, another round, at most two per PR in all. Still red after the second, or any stop after at least one pushed fix (whatever its reason): stop the PR (4.6) with this template, leaving the fixes pushed:
 
@@ -238,7 +248,7 @@ One line per PR, each linked, in landing order:
 
 - **Merged:** `merged #12 <url>`, and for a child `(after #11)`. Name the issues you closed yourself after it, `(closed #40, #41)`, and any you couldn't, `(couldn't close #42: <error>)`; issues GitHub closed aren't listed. Mark one whose conflict you resolved, `(resolved conflicts in <files>)`, and one whose check you fixed, `(fixed <check>)`.
 - **Started:** one line for the waiting specs `promote` moved to `spec:ready`, `started #51, #52`, or its error.
-- **Stopped:** `stopped #13 <url>: couldn't tell what ship approved: <why>` / `the sides contradict in <files>: <decision to make>` / `conflict in <files>: local checks fail after resolving` / `check <name> failed` / `check <name> still fails after <n> fixes` / `check <name> didn't finish in 30 minutes` / `GitHub refused: <error>` / `push rejected` / `base is <branch>, not <default>` / `couldn't retarget it`.
+- **Stopped:** `stopped #13 <url>: couldn't tell what ship approved: <why>` / `the sides contradict in <files>: <decision to make>` / `conflict in <files>: local checks fail after resolving` / `check <name> failed` / `check <name> still fails after <n> fixes` / `check <name> didn't finish in 30 minutes` / `couldn't read its checks: <error>` / `GitHub refused: <error>` / `push rejected` / `base is <branch>, not <default>` / `couldn't retarget it`.
 - **Refused after approval:** `refused #15 <url>: pushed after approval (<short shas>)` or `force-pushed after approval`; `ship` removed.
 - **Skipped:** `skipped #14 <url>: <reason>`: draft, fork, closed, `ship` removed, waiting on #<parent> (not approved, stopped, or refused).
 - **Refused:** the named PRs step 2 refused, with the reason.
