@@ -18,6 +18,8 @@
 //       "red":            all finished, and `failing` didn't pass;
 //       "pending":        out of time: `unfinished`, and the required checks that never appeared, `missing`;
 //       "branch-changed": the PR's head is neither <sha> nor one of --mine: someone else pushed.
+//     A check is its latest run in each check suite: a failure counts even when a run of the same name passes later in
+//     another suite. A `cancelled` run doesn't count once a newer run of the same name and app exists.
 //     The `ship` status never counts: `gate` may still be catching up with the push.
 //     Exits 1, printing `wait-checks: <why>`, on bad arguments or when GitHub can't be read.
 // Run it in the background: it can outlast a foreground call. $SHIP_CI_POLL_SECONDS (30) is the time between reads.
@@ -31,13 +33,18 @@ const SHA = /^[0-9a-f]{40}$/;
 const PASSING = ["success", "neutral", "skipped"];
 const MAX_ERRORS = 5;
 
-// What makes two runs the same check: the name and the app. A cancelled duplicate doesn't hide the run that replaced it.
-const identity = (r) => [r.name, r.app];
+// The runs that count: the latest per name, app and check suite. Two workflows can each have a job of the same name, all
+// under the GitHub Actions app, so one suite's pass never hides another's failure. Only a cancelled run is dropped, when a
+// newer run of the same name and app replaced it.
+function counted(runs) {
+  const newest = new Set(latestRuns(runs, (r) => [r.name, r.app]));
+  return latestRuns(runs, (r) => [r.name, r.app, r.suite]).filter((r) => r.conclusion !== "cancelled" || newest.has(r));
+}
 
 // The commit's verdict from its check runs and statuses.
 export function judge({ runs, statuses, required }) {
   const checks = [
-    ...latestRuns(runs, identity).map((r) => ({ name: r.name, kind: "check", id: r.id, result: r.status === "completed" ? r.conclusion : null, url: r.url ?? null })),
+    ...counted(runs).map((r) => ({ name: r.name, kind: "check", id: r.id, result: r.status === "completed" ? r.conclusion : null, url: r.url ?? null })),
     ...(statuses ?? []).filter((s) => s.context !== "ship").map((s) => ({ name: s.context, kind: "status", id: null, result: s.state === "pending" ? null : s.state, url: s.url ?? null })),
   ];
   const missing = required.filter((n) => !checks.some((c) => c.name === n));
@@ -58,7 +65,7 @@ const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0
 function read({ repo, pr, head, required, mine }) {
   const prHead = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{sha: .head.sha}"])).sha;
   if (prHead !== head && !mine.includes(prHead)) return { verdict: "branch-changed", failing: [], unfinished: [], missing: [] };
-  const runs = lines(gh(["api", "--paginate", `repos/${repo}/commits/${head}/check-runs?per_page=100`, "--jq", ".check_runs[] | {id, name, status, conclusion, started_at, app: .app.id, url: .html_url}"]));
+  const runs = lines(gh(["api", "--paginate", `repos/${repo}/commits/${head}/check-runs?per_page=100`, "--jq", ".check_runs[] | {id, name, status, conclusion, started_at, app: .app.id, suite: .check_suite.id, url: .html_url}"]));
   const statuses = lines(gh(["api", "--paginate", `repos/${repo}/commits/${head}/status?per_page=100`, "--jq", ".statuses[] | {context, state, url: .target_url}"]));
   const d = judge({ runs, statuses, required });
   return prHead === head ? d : { ...d, verdict: "pending" };

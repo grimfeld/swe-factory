@@ -10,7 +10,7 @@ import { judge } from "./wait-checks.mjs";
 const script = join(dirname(fileURLToPath(import.meta.url)), "wait-checks.mjs");
 const A = "a".repeat(40), B = "b".repeat(40), X = "f".repeat(40);
 const run = (name, conclusion = "success", over = {}) =>
-  ({ id: 1, name, status: conclusion ? "completed" : "in_progress", conclusion, started_at: "2026-12-22T10:00:00Z", app: 1, url: `https://x/${name}`, ...over });
+  ({ id: 1, name, status: conclusion ? "completed" : "in_progress", conclusion, started_at: "2026-12-22T10:00:00Z", app: 1, suite: 1, url: `https://x/${name}`, ...over });
 const status = (context, state) => ({ context, state, url: null });
 
 test("judge: a check is its latest run; another app's run of the same name is another check", () => {
@@ -19,6 +19,26 @@ test("judge: a check is its latest run; another app's run of the same name is an
   assert.equal(j(replaced).verdict, "green");
   assert.equal(j([...replaced, run("ci", "failure", { app: 9 })]).verdict, "red");
   assert.equal(j([run("ci"), run("ci", null, { id: 3, started_at: null })]).verdict, "pending", "a rerun not started yet counts as the latest");
+});
+
+test("judge: a failure stays red when a later run of the same name passes in another suite", () => {
+  const passed = run("test", "success", { id: 2, suite: 2, started_at: "2026-12-22T10:00:01Z" });
+  for (const c of ["failure", "timed_out"]) {
+    const d = judge({ runs: [run("test", c), passed], statuses: [], required: ["test"] });
+    assert.deepEqual([d.verdict, d.failing.map((f) => [f.id, f.result])], ["red", [[1, c]]]);
+  }
+});
+
+test("judge: a cancelled run is dropped only for a newer run of the same name and app", () => {
+  const j = (...runs) => judge({ runs, statuses: [], required: ["test"] });
+  const cancelled = run("test", "cancelled", { id: 5 });
+  const other = (conclusion, over = {}) => run("test", conclusion, { id: 6, suite: 2, started_at: "2026-12-22T10:05:00Z", ...over });
+  assert.equal(j(cancelled, other("success")).verdict, "green");
+  assert.equal(j(cancelled, other(null, { started_at: null })).verdict, "pending");
+  assert.equal(j(cancelled).verdict, "red", "nothing newer");
+  assert.equal(j(cancelled, other("success", { started_at: "2026-12-22T09:55:00Z" })).verdict, "red", "the other run is older");
+  assert.equal(j(cancelled, other("success", { app: 9 })).verdict, "red", "another app's run doesn't replace it");
+  assert.deepEqual(j(cancelled, other("cancelled")).failing.map((c) => c.id), [6], "the newest cancelled run counts");
 });
 
 test("judge: green needs every required check there and everything finished; ship never counts", () => {
@@ -75,6 +95,8 @@ test("cli: waits for the pushed head to show and its checks to finish, then gree
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual([r.json.pr, r.json.head, r.json.verdict], [12, B, "green"]);
   for (const c of gh.calls()) assert.ok(c.includes("--jq"), `projected: ${c.join(" ")}`);
+  const jq = gh.calls().find((c) => c.some((a) => a.includes("/check-runs?"))).at(-1);
+  assert.match(jq, /suite: \.check_suite\.id/, "judge tells suites apart");
 });
 
 test("cli: a head that is neither the pushed one nor ours ends the wait", () => {
