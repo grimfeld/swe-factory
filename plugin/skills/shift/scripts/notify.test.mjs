@@ -188,6 +188,10 @@ test("push: the message names the real kind of wait: a crucial question, a revie
     assert.deepEqual(decisionKind(r), { kind: "finding", category: null }, r);
     assert.equal(isDecision(r), true, r);
   }
+  // stuck.md's fixed wordings, with the category a crucial one ends with.
+  assert.deepEqual(decisionKind("finding F2 needs sign-off: crucial (security and access)"), { kind: "sign-off", category: "security and access" });
+  assert.deepEqual(decisionKind("finding F2 needs a person: crucial (data)"), { kind: "finding", category: "data" });
+  assert.deepEqual(decisionKind("finding F2 needs a person: sources unreachable: crucial (data)"), { kind: "finding", category: "data" });
 });
 
 test("push: one per failing-login episode, as the desktop notification", () => {
