@@ -1,7 +1,6 @@
 ---
 name: build-spec
-description: Build one or more sliced specs end to end, review each with pr-review in unattended mode, fix what it finds within two rounds, and leave each PR ready for review or marked stuck with the reason. With `unattended` (a build routine's cloud session) nobody is asked anything; without it, a blocking decision is asked of the person who ran it.
-disable-model-invocation: true
+description: Build one or more sliced specs end to end, review each with pr-review in unattended mode, fix what it finds within two rounds, and leave each PR ready for review or marked stuck with the reason. With `unattended` (a build routine's cloud session) nobody is asked anything; without it, a blocking decision is asked of the person who ran it. Run it when the user asks for it, a build routine fires it (a spec got `spec:ready`), or another skill calls for it.
 argument-hint: "#<spec> [#<spec> ...] [unattended] [resume]  (several = one chain, built in order, each on top of the previous; resume = finish a stuck spec's open PR) | #<pr> adjust [unattended]  (change a built PR from the owner's feedback)"
 ---
 
@@ -144,7 +143,7 @@ Push, then wait for CI on the PR as Waiting (above) says, including its 30-minut
 
 ### 4. Review
 
-Run `pr-review` with `<pr> unattended`, as `${CLAUDE_PLUGIN_ROOT}/references/running-skills.md` says. The Skill tool can't call it. When the spec changes pr-review itself, that is still the copy `running-skills.md` finds, never the spec branch's (pr-review's "Reviewing a change to pr-review"). It writes the review section into the PR description and returns the approved findings: the blockers and majors.
+Run `pr-review` with `<pr> unattended`, as `${CLAUDE_PLUGIN_ROOT}/references/running-skills.md` says. When the spec changes pr-review itself, that is still the plugin's own copy (the one this skill runs from), never the spec branch's (pr-review's "Reviewing a change to pr-review"). It writes the review section into the PR description and returns the approved findings: the blockers and majors.
 
 **"review failed: no reviewer ran"**, from any `pr-review` run of the build (this one, a fix round's or the confirming one): run it once more, the same way. A second failure makes the spec stuck (`stuck.md`), with that text as the reason.
 

@@ -12,6 +12,8 @@ Commands are namespaced by the plugin: `/swe-factory:pr-review`. So are its agen
 
 ## Skills
 
+Type any of these yourself, or ask Claude in plain words and it starts the skill. The exception is `project-me`, which only you can start. `ship` stays your approval either way: when Claude starts `/swe-factory:land` itself, it only names PRs you asked it to land.
+
 ### `/swe-factory:pr-review`
 
 Reviews a PR or branch with up to eight parallel reviewers, each in its own lane:

@@ -1,7 +1,6 @@
 ---
 name: dashboard
 description: Publish the ship dashboard, one live claude.ai page: a main column "Your move" listing what needs you across every ship project (stuck specs to decide, reviewed PRs to approve, drafts to finish, PRs to unblock, designs to turn into specs), and a rail with the shift's last report and Specs and PRs panels showing where each spec and PR stands (pipeline stages from Draft to Landed, To review to Blocked). Republishes to the same page when it already exists.
-disable-model-invocation: true
 ---
 
 # Dashboard

@@ -1,7 +1,6 @@
 ---
 name: spec-me
 description: Grill the user about one idea until it is a buildable spec, published as a GitHub issue labelled spec:ready, or saved as spec:draft with its open questions when the session ends first. Pass an idea, or a spec:draft issue number to resume one.
-disable-model-invocation: true
 argument-hint: "An idea in a sentence, or #<issue> to resume a draft"
 ---
 

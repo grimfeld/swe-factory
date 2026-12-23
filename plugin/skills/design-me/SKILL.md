@@ -1,7 +1,6 @@
 ---
 name: design-me
 description: Turn a settled Claude Design artifact into buildable specs. Fetch its handoff, diff it against the last one built, grill the user only on its open decisions, gaps and unaddressed feedback, then write one spec:ready spec per piece for the build routine. Pass an artifact link, or a design issue number.
-disable-model-invocation: true
 argument-hint: "<claude.ai artifact link> | #<design issue>"
 ---
 
