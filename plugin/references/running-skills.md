@@ -1,10 +1,11 @@
 # Running another skill
 
-Call a skill with the Skill tool when it lists it, passing the arguments. Follow it in this session to the end, then go back to the caller's next step. Where the caller says it replaces or skips one of the skill's steps, the caller wins.
+Call a skill with the Skill tool when it lists it, passing the arguments. Call a ship skill only by its full name, `swe-factory:<name>`: a project can have its own skill with the same short name. Follow it in this session to the end, then go back to the caller's next step. Where the caller says it replaces or skips one of the skill's steps, the caller wins.
 
-The Skill tool can't call:
+Don't use the Skill tool for:
 - **a user-invoked skill** (`disable-model-invocation: true`): `implement-spec`, `to-tickets` and `retro`, and the ship skill `project-me`, which only the user starts: never run it for them, by reading it either;
-- **a ship skill in a session where the plugin isn't loaded**, such as a routine's that reads it from a clone, or a subagent without the Skill tool.
+- **a ship skill, when the skill you're following was itself read from a file**, such as in a routine's session or from a clone: read the next one from that same plugin root, even if the Skill tool lists it, because the listed copy may be another version;
+- **any skill the Skill tool doesn't list**, or in a subagent without the Skill tool.
 
 Run those, `project-me` apart, by reading them instead:
 

@@ -1,6 +1,6 @@
 ---
 name: prototype-me
-description: Show what a spec's UI could look like. Builds a few structurally different variants with the prototype skill, styled like the project, publishes them as one private claude.ai Artifact with a variant switcher, and sends a screenshot of each in chat. Pass a spec issue number, or an idea, which first becomes a spec:draft issue.
+description: Show what a spec's UI could look like. Builds a few structurally different variants with the prototype skill, styled like the project, publishes them as one private claude.ai Artifact with a variant switcher, and sends a screenshot of each in chat. Pass a spec issue number, or an idea, which first becomes a spec:draft issue. Run it when the user asks for it or another skill calls for it.
 argument-hint: "#<spec> | <idea in a sentence> [<count, at most 5>]"
 ---
 

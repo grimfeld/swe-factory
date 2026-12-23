@@ -1,6 +1,6 @@
 ---
 name: shift
-description: Ship's shift for the repos it manages. GitHub starts the builds and the landings itself (a build routine fires when an issue gets `spec:ready`, a land routine when a PR gets `ship`); `/swe-factory:shift setup <owner/repo>` creates those two routines. A pass, run now and then or as `/loop /swe-factory:shift`, recovers builds that failed for a mechanical reason, copies the owner's answers from the Ship dashboard, keeps testable copies of flagged PRs and writes the dashboard's snapshot; `status` shows what's building and what waits for the owner. Run it only when the user typed `/swe-factory:shift` or a `/loop` firing names it, never on your own initiative.
+description: Ship's shift for the repos it manages. GitHub starts the builds and the landings itself (a build routine fires when an issue gets `spec:ready`, a land routine when a PR gets `ship`); `/swe-factory:shift setup <owner/repo>` creates those two routines. A pass, run now and then or as `/loop /swe-factory:shift`, recovers builds that failed for a mechanical reason, copies the owner's answers from the Ship dashboard, keeps testable copies of flagged PRs and writes the dashboard's snapshot; `status` shows what's building and what waits for the owner. Run it only when the user asks for it, typed or in plain words, or a `/loop` firing names it, never on your own initiative.
 argument-hint: "[setup <owner/repo>|add <owner/repo>|remove <owner/repo>|list|status|try <owner/repo>#<pr>]"
 ---
 
