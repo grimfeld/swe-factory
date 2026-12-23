@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ship's owner-session hooks (hooks/hooks.json). They act in the owner's own sessions while a `/swe-factory:` command runs,
-// and do nothing in a builder session (one with a builder marker, or started by a GitHub trigger), where the builder
-// hooks rule. Neither ever blocks a prompt.
+// typed or started by Claude with the Skill tool, and do nothing in a builder session (one with a builder marker, or
+// started by a GitHub trigger), where the builder hooks rule. None ever blocks a prompt or a skill.
 //
 //   owner-hooks.mjs prompt < hook-input.json
 //       UserPromptSubmit and UserPromptExpansion. Records which command the session is running, in
@@ -10,6 +10,12 @@
 //       starting with a path (`/tmp/x is full`) and notifications leave it as it is. When a ship command starts
 //       and the session's context is already over the threshold, it prints, once per session, a `systemMessage`
 //       suggesting a fresh session. It never blocks, and never adds to Claude's context.
+//   owner-hooks.mjs skill < hook-input.json
+//       PreToolUse on Skill: a skill Claude starts itself. A ship skill (tool_input.skill, `swe-factory:<name>`; the hooks
+//       page doesn't list the Skill tool's fields, this is the name in the tool's own schema) becomes the current
+//       command as if it had been typed, with the same once-per-session suggestion. Any other skill leaves the state as
+//       it is, since a ship skill may be the one calling it, and so does a skill a subagent starts (`agent_id` is set).
+//       It never makes a permission decision, so the call goes on as usual.
 //   owner-hooks.mjs remote-trigger < hook-input.json
 //       PreToolUse on RemoteTrigger. While a ship command is the session's current command, it denies the read-only
 //       actions whose answers bloat a session (`list`, `get`, `list_runs`, `get_run_log`), with a reason. A stored
@@ -134,24 +140,38 @@ export function onPrompt(input, env = process.env) {
   if (!input || isBuilder(input, env)) return null;
   const change = commandOf(input);
   if (!change) return null;
-  const state = readState(input.session_id, env);
   if (change.other) {
+    const state = readState(input.session_id, env);
     if (state.command) writeState(input.session_id, { ...state, command: null }, env);
     return null;
   }
-  const next = { ...state, command: change.ship };
+  return startShip(change.ship, input, env);
+}
+
+// Makes a ship command the session's current one. Returns the fresh-session suggestion, once per session, or null.
+function startShip(command, input, env) {
+  const state = readState(input.session_id, env);
+  const next = { ...state, command };
   let out = null;
   if (!state.warned) {
     const tokens = contextTokens(input.transcript_path);
     if (tokens !== null && tokens >= threshold(env)) {
       next.warned = true;
       out = {
-        systemMessage: `ship: this session already holds about ${Math.round(tokens / 1000)}k tokens of context, and every turn of /${change.ship} re-reads all of it. A fresh session (or /clear first) would cost much less. Only a suggestion: the command runs either way.`,
+        systemMessage: `ship: this session already holds about ${Math.round(tokens / 1000)}k tokens of context, and every turn of /${command} re-reads all of it. A fresh session (or /clear first) would cost much less. Only a suggestion: the command runs either way.`,
       };
     }
   }
   if (next.command !== state.command || next.warned !== state.warned) writeState(input.session_id, next, env);
   return out;
+}
+
+// The Skill hook: the output to print, or null for none. It never decides about the call. A subagent's own skill
+// (agent_id is set) isn't what the owner's session runs.
+export function onSkill(input, env = process.env) {
+  if (!input || input.tool_name !== "Skill" || input.agent_id || isBuilder(input, env)) return null;
+  const name = String(input.tool_input?.skill || "");
+  return SHIP_COMMAND.test(name) ? startShip(name, input, env) : null;
 }
 
 // The RemoteTrigger guard: the PreToolUse output to print, or null to allow.
@@ -178,7 +198,8 @@ function main(cmd) {
   } catch {
     return;
   }
-  const out = cmd === "prompt" ? onPrompt(input) : cmd === "remote-trigger" ? onRemoteTrigger(input) : null;
+  const hook = { prompt: onPrompt, skill: onSkill, "remote-trigger": onRemoteTrigger }[cmd];
+  const out = hook ? hook(input) : null;
   if (out) process.stdout.write(JSON.stringify(out) + "\n");
 }
 
