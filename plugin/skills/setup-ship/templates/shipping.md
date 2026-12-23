@@ -17,7 +17,6 @@ The label is the whole approval: adding it means you have read the PR, its revie
    review section is in the description.
 3. You read the review section and comments, and approve it (`ship`), or leave it unlabelled.
 4. `/swe-factory:land` lands every PR carrying `ship`. `/swe-factory:land <pr>...` adds `ship` to the PRs you name first.
-   Ask Claude in plain words to land PRs you name, and only those land.
 
 Dependabot patch updates and GitHub Actions updates get `ship` from `ship.yml` and land with the next `/swe-factory:land`.
 
