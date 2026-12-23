@@ -24,6 +24,6 @@ Land only when the PR is open, not a draft, carries `ship`, and the last label a
 
 ## 3. Land
 
-The plugin's skills can't be called with the Skill tool here: read `<root>/skills/land/SKILL.md` and follow it as run with **no arguments**, with `<root>` as the plugin root, as `<root>/references/running-skills.md` says. With no arguments it adds `ship` to nothing: it lands exactly the PRs that carry it, parents before their children, and comments on each one it can't land. It removes `ship` only from a PR with commits pushed after the label was added, as its step 4.1 says. Another landing session may be running for another PR at the same time: a PR it already merged, or a push it rejects, is not an error to fix. Note it and go on.
+Don't call the plugin's skills with the Skill tool here, nested ones included: it may hold another version. Read `<root>/skills/land/SKILL.md` and follow it as run with **no arguments**, with `<root>` as the plugin root, as `<root>/references/running-skills.md` says. With no arguments it adds `ship` to nothing: it lands exactly the PRs that carry it, parents before their children, and comments on each one it can't land. It removes `ship` only from a PR with commits pushed after the label was added, as its step 4.1 says. Another landing session may be running for another PR at the same time: a PR it already merged, or a push it rejects, is not an error to fix. Note it and go on.
 
 End with its report.
