@@ -1,4 +1,4 @@
-# ship.yml version: 12
+# ship.yml version: 13
 # Installed by /swe-factory:setup-ship. The rules it enforces are in docs/agents/shipping.md.
 #
 # A PR reaches __DEFAULT_BRANCH__ only once a person has reviewed it and added the `ship` label.

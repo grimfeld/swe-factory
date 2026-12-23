@@ -226,3 +226,20 @@ test("a ship skill Claude starts in a large session suggests a fresh one, once, 
   assert.deepEqual(callSkill("k6", "swe-factory:shift", e, { path: big }), [{}]);
   assert.equal(onPrompt(prompt("k6", "/swe-factory:land", big), e), null);
 });
+
+test("a ship skill Claude starts while a ship command runs is recorded without the suggestion, which a typed command still gets", () => {
+  const e = env();
+  const big = transcript(200000);
+  onPrompt(prompt("k7", "/swe-factory:fix-me", transcript(1000)), e);
+  assert.deepEqual(callSkill("k7", "swe-factory:pr-review", e, { path: big }), [{}], "no suggestion mid-run");
+  assert.deepEqual(readState("k7", e), { command: "swe-factory:pr-review" });
+  assert.match(onPrompt(prompt("k7", "/swe-factory:land", big), e)?.systemMessage ?? "", /about 200k tokens/);
+});
+
+test("a ship skill Claude starts by its short name counts as swe-factory:<name>", () => {
+  const e = env();
+  callSkill("k8", "shift", e);
+  assert.equal(readState("k8", e).command, "swe-factory:shift");
+  for (const skill of ["grilling", "SHIFT", "../skills/land", "land ", "constructor"]) callSkill("k8", skill, e);
+  assert.equal(readState("k8", e).command, "swe-factory:shift", "a name that isn't one of ship's skills changes nothing");
+});

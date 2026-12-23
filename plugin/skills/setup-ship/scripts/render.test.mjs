@@ -267,14 +267,22 @@ const renamed = (text) => text.replaceAll("/ship:", "/swe-factory:").replace("`s
 
 test("version 12 changes only the plugin's name: ship.yml's comments and shipping.md's commands", () => {
   const read = (f) => readFileSync(join(templates, f), "utf8");
-  const [yml11, yml12] = [read("history/ship.v11.yml"), read("ship.yml")];
+  const [yml11, yml12] = [read("history/ship.v11.yml"), read("history/ship.v12.yml")];
   assert.equal(yml12.split("\n")[0], "# ship.yml version: 12");
   const body = (y) => y.split("\n").slice(1).join("\n");
   assert.equal(body(yml12), renamed(body(yml11)));
   assert.doesNotMatch(yml12, /\/ship:/);
-  const [md11, md12] = [read("history/shipping.v11.md"), read("shipping.md")];
+  const [md11, md12] = [read("history/shipping.v11.md"), read("history/shipping.v12.md")];
   assert.equal(md12, renamed(md11));
   assert.doesNotMatch(md12, /\/ship:|`ship` plugin/);
+});
+
+test("version 13 changes only ship.yml's version line and shipping.md's line on landing named PRs", () => {
+  const read = (f) => readFileSync(join(templates, f), "utf8");
+  assert.equal(read("ship.yml"), read("history/ship.v12.yml").replace("version: 12", "version: 13"));
+  const added = "   Ask Claude in plain words to land PRs you name, and only those land.\n";
+  assert.ok(read("shipping.md").includes(added));
+  assert.equal(read("shipping.md").replace(added, ""), read("history/shipping.v12.md"));
 });
 
 test("shipping.md from version 11: the Build cap line under Shift, approval pinned to a commit, the queued label", () => {
@@ -294,7 +302,7 @@ test("shipping.md from version 11: the Build cap line under Shift, approval pinn
 test("this repo's own shipping.md and ship.yml are the current templates rendered with its values", () => {
   const root = join(templates, "..", "..", "..", "..");
   assert.equal(render(join(templates, "shipping.md"), thisRepo).stdout, readFileSync(join(root, "docs", "agents", "shipping.md"), "utf8"));
-  assert.equal(readFileSync(join(root, ".github", "workflows", "ship.yml"), "utf8").split("\n")[0], "# ship.yml version: 12");
+  assert.equal(readFileSync(join(root, ".github", "workflows", "ship.yml"), "utf8").split("\n")[0], "# ship.yml version: 13");
 });
 
 test("version 8 renders from history as released: version 9 without its Shift section", () => {
