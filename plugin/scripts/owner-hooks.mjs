@@ -13,8 +13,11 @@
 //   owner-hooks.mjs skill < hook-input.json
 //       PreToolUse on Skill: a skill Claude starts itself. A ship skill (tool_input.skill, `swe-factory:<name>`; the hooks
 //       page doesn't list the Skill tool's fields, this is the name in the tool's own schema) becomes the current
-//       command as if it had been typed, with the same once-per-session suggestion. Any other skill leaves the state as
-//       it is, since a ship skill may be the one calling it, and so does a skill a subagent starts (`agent_id` is set).
+//       command as if it had been typed. A short name counts as `swe-factory:<name>` when this plugin has that skill. A
+//       project's own skill of the same name is then recorded too: an accepted cost. The suggestion is the same, except
+//       when a ship command is already current: that command may be calling the skill, so none is shown, and a later
+//       typed command can still get it. Any other skill leaves the state as it is, since a ship skill
+//       may be the one calling it, and so does a skill a subagent starts (`agent_id` is set).
 //       It never makes a permission decision, so the call goes on as usual.
 //   owner-hooks.mjs remote-trigger < hook-input.json
 //       PreToolUse on RemoteTrigger. While a ship command is the session's current command, it denies the read-only
@@ -44,6 +47,8 @@ const SESSION = /^[A-Za-z0-9_-]{1,128}$/;
 // A ship command's name, as stored and as shown in the refusal: `swe-factory:` (or `ship:`, the plugin's old name, still
 // installed in some sessions) and a lowercase skill name.
 export const SHIP_COMMAND = /^(?:swe-factory|ship):[a-z0-9][a-z0-9-]{0,63}$/;
+const SHORT_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
 // A slash command as Claude Code reads one: `/name` or `/plugin:name`, then a space or the end. A path such as
 // `/tmp/x is full` isn't one.
 const SLASH_COMMAND = /^\/([A-Za-z0-9][\w-]*(?::[A-Za-z0-9][\w-]*)?)(?=\s|$)/;
@@ -149,11 +154,13 @@ export function onPrompt(input, env = process.env) {
 }
 
 // Makes a ship command the session's current one. Returns the fresh-session suggestion, once per session, or null.
-function startShip(command, input, env) {
+function startShip(command, input, env, { byClaude = false } = {}) {
   const state = readState(input.session_id, env);
   const next = { ...state, command };
   let out = null;
-  if (!state.warned) {
+  // A skill Claude starts while a ship command is current may be that command's own step: too late for a fresh session.
+  const midRun = byClaude && SHIP_COMMAND.test(String(state.command));
+  if (!midRun && !state.warned) {
     const tokens = contextTokens(input.transcript_path);
     if (tokens !== null && tokens >= threshold(env)) {
       next.warned = true;
@@ -166,12 +173,18 @@ function startShip(command, input, env) {
   return out;
 }
 
+// `swe-factory:<name>` for the short name of one of this plugin's skills, which the Skill tool takes too; any other as is.
+function fullName(name) {
+  return SHORT_NAME.test(name) && existsSync(join(SKILLS, name, "SKILL.md")) ? `swe-factory:${name}` : name;
+}
+
 // The Skill hook: the output to print, or null for none. It never decides about the call. A subagent's own skill
 // (agent_id is set) isn't what the owner's session runs.
 export function onSkill(input, env = process.env) {
   if (!input || input.tool_name !== "Skill" || input.agent_id || isBuilder(input, env)) return null;
-  const name = String(input.tool_input?.skill || "");
-  return SHIP_COMMAND.test(name) ? startShip(name, input, env) : null;
+  const name = fullName(String(input.tool_input?.skill || ""));
+  if (!SHIP_COMMAND.test(name)) return null;
+  return startShip(name, input, env, { byClaude: true });
 }
 
 // The RemoteTrigger guard: the PreToolUse output to print, or null to allow.
