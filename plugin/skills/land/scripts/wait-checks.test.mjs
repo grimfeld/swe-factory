@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, chmodSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CLOCK } from "../../../scripts/fake-clock.mjs";
 import { judge } from "./wait-checks.mjs";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "wait-checks.mjs");
@@ -140,14 +141,7 @@ test("cli: out of time is pending, naming what's missing or unfinished", () => {
   assert.deepEqual([lag.json.unfinished, lag.json.missing], [[], []], "only the head is late: no check to name");
 });
 
-// The same CLI on a fake clock: a sleep moves it on at once, and a read takes no time. Each path answers with a
-// timeline, [[<second it starts>, <answer>], …]. Reads are 30 seconds apart, as in a real wait.
-const CLOCK = "data:text/javascript," + encodeURIComponent(`
-  let t = 0;
-  process.env.FAKE_SECOND = "0";
-  Date.now = () => t;
-  Atomics.wait = (_a, _i, _v, ms) => { t += ms; process.env.FAKE_SECOND = String(t / 1000); return "timed-out"; };
-`);
+// The same CLI on a fake clock (fake-clock.mjs). Each path answers with a timeline, [[<second it starts>, <answer>], …]. Reads are 30 seconds apart, as in a real wait.
 function timed({ heads, runs = [[0, []]] }, args) {
   const dir = mkdtempSync(join(tmpdir(), "wait-checks-"));
   const bin = join(dir, "gh"), log = join(dir, "log");
@@ -265,6 +259,15 @@ test("cli --commit: retries a failed read, then fails with gh's error", () => {
   const r = commit(fakeGh(paths([], [{ fail: "HTTP 503" }])));
   assert.equal(r.status, 1);
   assert.match(r.stderr, /^wait-checks: .*HTTP 503/);
+});
+
+test("cli --commit: gives up on GitHub well inside a foreground call's 2 minutes", () => {
+  const bin = join(mkdtempSync(join(tmpdir(), "wait-checks-")), "gh");
+  writeFileSync(bin, '#!/bin/sh\necho "HTTP 503 at second $FAKE_SECOND" >&2\nexit 1\n');
+  chmodSync(bin, 0o755);
+  const r = spawnSync("node", ["--import", CLOCK, script, "--repo", "acme/app", "--commit", B], { encoding: "utf8", timeout: 20_000, env: { ...process.env, SHIP_GH: bin, SHIP_CI_POLL_SECONDS: "30" } });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /HTTP 503 at second 20$/m);
 });
 
 test("cli --commit: takes only --repo beside it", () => {

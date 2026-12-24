@@ -34,7 +34,7 @@
 
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { latestByCheck, MAX_ERRORS, NONE_GRACE_MS, PASSING, sleep } from "../../../scripts/check-runs.mjs";
+import { latestByCheck, MAX_ERRORS, NONE_GRACE_MS, PASSING, pollSeconds, sleep } from "../../../scripts/check-runs.mjs";
 
 const SAFE_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
@@ -87,8 +87,6 @@ function read({ repo, pr, head, required, mine }) {
   return { ...judge({ ...readCommit(repo, head), required }), shown: true };
 }
 
-const pollSeconds = () => Number(process.env.SHIP_CI_POLL_SECONDS ?? 30);
-
 export function wait(o) {
   const end = Date.now() + o.minutes * 60_000;
   const grace = o.required.length ? 0 : Math.min(NONE_GRACE_MS, o.minutes * 60_000);
@@ -118,6 +116,8 @@ export function standing({ repo, commit }) {
   const state = (checks) => (checks.some(failed) ? "failed" : checks.some((c) => c.result === null) ? "unfinished" : "passed");
   return { commit, checks: [...byName].map(([name, checks]) => ({ name, state: state(checks) })) };
 }
+
+// Quick retries, unlike the wait's: this runs in the foreground, where a call ends at 2 minutes by default.
 function readWithRetries(repo, commit) {
   for (let errors = 0; ; ) {
     try {
@@ -125,7 +125,7 @@ function readWithRetries(repo, commit) {
     } catch (e) {
       if (++errors >= MAX_ERRORS) throw e;
     }
-    sleep(pollSeconds());
+    sleep(Math.min(pollSeconds(), 5));
   }
 }
 

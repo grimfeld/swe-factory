@@ -74,7 +74,8 @@
 //     Waits for the PR head's check runs (each check by its latest run, as references/github.md says) and
 //     prints {pr, head, state: green|red|pending|none, checks: [{name, status, conclusion, job_id, run_id}],
 //     failing: [...]}. "pending" is the timeout, never green; "none" means no check run appeared within two
-//     minutes. Run it with run_in_background. On each poll it restarts this session's heartbeat loop if it died
+//     minutes. "green" takes two minutes at least too, so CI that registers late counts; "red" doesn't wait.
+//     Run it with run_in_background. On each poll it restarts this session's heartbeat loop if it died
 //     (heartbeat.mjs ensure). On exit, a failure included, it clears the builder marker's open wait.
 //
 //   ci-log <job id> --spec <n> [--repo <owner/repo>]
@@ -108,7 +109,7 @@ import { clearWait, originHead, parseSpecs, privateDirProblem } from "./builder-
 import { listFolders, prune as prunePrs } from "./ship-media.mjs";
 import { ensureHeartbeat, startHeartbeat } from "./heartbeat.mjs";
 import { count as countTokens, columns, loadPrices } from "./token-usage.mjs";
-import { latestByCheck, MAX_ERRORS, NONE_GRACE_MS, PASSING, sleep } from "../../../scripts/check-runs.mjs";
+import { latestByCheck, MAX_ERRORS, NONE_GRACE_MS, PASSING, pollSeconds, sleep } from "../../../scripts/check-runs.mjs";
 import { NIGHT_SHIFT_MARK, SHIFT_ENDING_STATUSES, TRUSTED_AUTHORS, statusJson } from "../../shift/scripts/statuses.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -783,18 +784,18 @@ function ciWait(o) {
   const repo = repoOf(o);
   const minutes = Number(o.minutes ?? 30);
   if (!(minutes > 0 && minutes <= 120)) fail("--minutes is 1 to 120");
-  const poll = Number(process.env.SHIP_CI_POLL_SECONDS ?? 30);
+  const poll = pollSeconds();
   const end = Date.now() + minutes * 60_000;
-  const noneBy = Date.now() + Math.min(NONE_GRACE_MS, minutes * 60_000);
+  const graceEnds = Date.now() + Math.min(NONE_GRACE_MS, minutes * 60_000);
   try {
-    return waitForChecks({ pr, repo, poll, end, noneBy });
+    return waitForChecks({ pr, repo, poll, end, graceEnds });
   } finally {
     // A wait that ends, red, green or failed, is no longer open: the Stop hook may hold the builder again.
     try { clearWait(process.env.CLAUDE_CODE_SESSION_ID); } catch { /* no marker */ }
   }
 }
 
-function waitForChecks({ pr, repo, poll, end, noneBy }) {
+function waitForChecks({ pr, repo, poll, end, graceEnds }) {
   const head = ghJson(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{sha: .head.sha}"]).sha;
   let checks = [], errors = 0;
   for (;;) {
@@ -805,13 +806,18 @@ function waitForChecks({ pr, repo, poll, end, noneBy }) {
       if (++errors >= MAX_ERRORS) fail(e.message);
     }
     try { ensureHeartbeat(); } catch { /* the heartbeat never blocks the wait */ }
-    const done = checks.length > 0 && checks.every((c) => c.status === "completed");
-    if (done || (checks.length === 0 && errors === 0 && Date.now() >= noneBy) || Date.now() >= end) break;
+    // Green and none hold until CI has had time to register: ship.yml's own jobs show within seconds of a push.
+    const { state } = verdict(checks);
+    if (state === "red" || (state !== "pending" && errors === 0 && Date.now() >= graceEnds) || Date.now() >= end) break;
     sleep(poll);
   }
+  return { pr, head, ...verdict(checks) };
+}
+
+function verdict(checks) {
   const failing = checks.filter((c) => c.status === "completed" && !PASSING.has(c.conclusion));
   const state = !checks.length ? "none" : checks.some((c) => c.status !== "completed") ? "pending" : failing.length ? "red" : "green";
-  return { pr, head, state, checks, failing };
+  return { state, checks, failing };
 }
 
 // ---- ci-log

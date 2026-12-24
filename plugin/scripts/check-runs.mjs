@@ -5,8 +5,9 @@
 
 export const PASSING = new Set(["success", "neutral", "skipped"]);
 export const MAX_ERRORS = 5; // failed reads in a row that end a wait
-export const NONE_GRACE_MS = 2 * 60_000; // how long CI gets to register its first check
+export const NONE_GRACE_MS = 2 * 60_000; // how long CI gets to register its checks
 export const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
+export const pollSeconds = () => Number(process.env.SHIP_CI_POLL_SECONDS ?? 30); // the time between reads
 
 // latestByCheck(runs, identity) keeps one run per check, unchanged: the latest started_at (not started yet counts as the
 // latest), then the highest id. `identity(run)` returns the list of values that say which check a run is of.
