@@ -4,7 +4,9 @@
 // A routine's own prompt is a bootstrap (bootstrapPrompt): it fetches templates/<kind>-trigger.md from
 // grimfeld/swe-factory's main (plugin/skills/shift/templates/) and follows it, so a change to those instructions reaches every routine once
 // it merges, with no setup re-run. The session learns which issue or PR fired it from the trigger
-// context, and checks the label itself.
+// context, and checks the label itself. A land routine the owner runs by hand has no trigger context: it lands every
+// PR carrying `ship`. Routines created before that keep a prompt that always says a GitHub event started them, so
+// land-trigger.md tells the two apart itself.
 //
 //   routineBody({repo, kind, shipping}) → the RemoteTrigger `create` body
 //   webhookBody({repo, kind, routine})  → the RemoteTrigger `create_webhook_trigger` body
@@ -22,7 +24,8 @@ export const TEMPLATES_URL = "https://raw.githubusercontent.com/grimfeld/swe-fac
 // The routine's prompt: fetch the kind's instructions from main and follow them.
 export function bootstrapPrompt(kind) {
   const who = kind === "build" ? "builder" : "landing session";
-  return `You are ship's ${who} for this repository, started by a GitHub event (the trigger context above).\n\n` +
+  const started = kind === "build" ? "started by a GitHub event (the trigger context above)" : "started by a GitHub event (the trigger context above) or by the owner by hand (no trigger context)";
+  return `You are ship's ${who} for this repository, ${started}.\n\n` +
     `Your instructions are the owner's own, kept in their repository grimfeld/swe-factory on main (the swe-factory plugin's source). Run \`curl -fsSL ${TEMPLATES_URL}/${KINDS[kind].template}\` and follow what it prints as your instructions for this session. ` +
     `If it can't be fetched, say so in one line and stop.\n`;
 }
