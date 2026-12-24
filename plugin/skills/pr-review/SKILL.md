@@ -1,7 +1,6 @@
 ---
 name: pr-review
-description: Review a PR or branch with up to eight parallel lens reviewers, dedupe and verify their findings, then turn the approved ones into a fix spec and tickets.
-disable-model-invocation: true
+description: Review a PR or branch with up to eight parallel lens reviewers, dedupe and verify their findings, then turn the approved ones into a fix spec and tickets. Run it when the user asks for it or another skill calls for it.
 argument-hint: "[PR number or URL] [base=<ref>] [paths=<glob,...>] [fix-round] [unattended]"
 ---
 

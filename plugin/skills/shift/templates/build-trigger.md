@@ -53,7 +53,7 @@ It prints `admitted`. `true`: build. `false`: it has posted the spec's `not-star
 
 ## 5. Build
 
-The plugin's skills can't be called with the Skill tool here: read the skill's `SKILL.md` under `<root>/skills/` and follow it, with `<root>` as the plugin root, as `<root>/references/running-skills.md` says.
+Don't call the plugin's skills with the Skill tool here, nested ones included: it may hold another version. Read each skill's `SKILL.md` under `<root>/skills/` and follow it, with `<root>` as the plugin root, as `<root>/references/running-skills.md` says.
 
 - **A bug** (labelled `bug` and not `bug:specced`): `fix-me` with `#<n> unattended`.
 - **A resume**, when either holds:

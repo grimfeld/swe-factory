@@ -1,7 +1,6 @@
 ---
 name: fix-me
-description: Fix a bug found while testing, without a full spec. By default it fixes one bug now, in this session: a `bug` issue, a failing test, the fix, a draft PR reviewed by pr-review, ready for the `ship` label. With `later` it files one bug per line for the build routine instead. With `unattended` (the build routine) nobody is asked anything.
-disable-model-invocation: true
+description: Fix a bug found while testing, without a full spec. By default it fixes one bug now, in this session, with a `bug` issue, a failing test, the fix and a draft PR reviewed by pr-review, ready for the `ship` label. With `later` it files one bug per line for the build routine instead. With `unattended` (the build routine) nobody is asked anything. Run it when the user wants a bug to go through ship (an issue and a reviewed PR), a build routine fires it, or another skill calls for it, not for every bug fix.
 argument-hint: "<what's broken> | #<issue> [later] [unattended] [base=<branch>]  (later: one bug per line)"
 ---
 

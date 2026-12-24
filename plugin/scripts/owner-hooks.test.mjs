@@ -160,3 +160,86 @@ test("hooks.json: the UserPromptExpansion matcher takes swe-factory: and ship: c
   for (const name of ["loop", "factory:land", "other:ship:land", "swe-factoryx:land"]) assert.ok(!matcher.test(name), name);
   assert.match(hooks.UserPromptExpansion[0].hooks[0].command, /owner-hooks\.mjs" prompt$/);
 });
+
+// What Claude Code does on a Skill call: runs every PreToolUse hook of hooks.json whose matcher takes `Skill`, and returns
+// their outputs.
+const HOOKS = JSON.parse(readFileSync(new URL("../hooks/hooks.json", import.meta.url), "utf8")).hooks;
+function callSkill(session, skill, e, { path = transcript(1000), ...extra } = {}) {
+  const input = { hook_event_name: "PreToolUse", session_id: session, transcript_path: path, tool_name: "Skill", tool_input: { skill, args: "a/b" }, ...extra };
+  return HOOKS.PreToolUse.filter((h) => new RegExp(`^(?:${h.matcher})$`).test("Skill")).flatMap((h) => h.hooks).map((h) => {
+    const r = spawnSync("sh", ["-c", h.command], {
+      input: JSON.stringify(input),
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: fileURLToPath(new URL("..", import.meta.url)), ...e },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const out = r.stdout ? JSON.parse(r.stdout) : {};
+    assert.equal(out.hookSpecificOutput, undefined, `${skill}: no decision, so the call goes on as usual`);
+    assert.equal(out.decision, undefined);
+    assert.equal(out.continue, undefined);
+    return out;
+  });
+}
+
+test("a ship skill Claude starts is the current command, so RemoteTrigger list is denied", () => {
+  const e = env();
+  callSkill("k1", "swe-factory:shift", e);
+  assert.match(onRemoteTrigger(trigger("k1", "list"), e)?.hookSpecificOutput.permissionDecisionReason ?? "", /while \/swe-factory:shift runs/);
+});
+
+test("another skill Claude starts leaves the current command as it is", () => {
+  const e = env();
+  callSkill("k2", "grilling", e);
+  assert.deepEqual(readState("k2", e), {}, "none running, none recorded");
+  onPrompt(prompt("k2", "/swe-factory:land", transcript(1000)), e);
+  for (const skill of ["grilling", "schedule", "other:shift", undefined]) callSkill("k2", skill, e);
+  assert.equal(readState("k2", e).command, "swe-factory:land");
+  callSkill("k2", "swe-factory:pr-review", e);
+  assert.equal(readState("k2", e).command, "swe-factory:pr-review");
+});
+
+test("a skill started in a builder session records nothing", () => {
+  const e = env();
+  mkdirSync(e.SHIP_BUILDER_MARKERS, { recursive: true, mode: 0o700 });
+  writeFileSync(join(e.SHIP_BUILDER_MARKERS, "k3.json"), JSON.stringify({ specs: [1] }));
+  callSkill("k3", "swe-factory:shift", e, { path: transcript(400000) });
+  assert.deepEqual(readState("k3", e), {});
+  const t = env({ CCR_TRIGGER_REPO: "a/b" });
+  callSkill("k4", "swe-factory:land", t, { path: transcript(400000) });
+  assert.deepEqual(readState("k4", t), {});
+});
+
+test("a skill a subagent starts leaves the owner's session as it is", () => {
+  const e = env();
+  const outs = callSkill("k5", "swe-factory:pr-review", e, { path: transcript(400000), agent_id: "a1", agent_type: "general-purpose" });
+  assert.deepEqual(outs, [{}]);
+  assert.deepEqual(readState("k5", e), {});
+  callSkill("k5", "swe-factory:land", e, { agent_type: "main-agent" });
+  assert.equal(readState("k5", e).command, "swe-factory:land", "a session run with --agent is still the owner's");
+});
+
+test("a ship skill Claude starts in a large session suggests a fresh one, once, typed commands included", () => {
+  const e = env();
+  const big = transcript(200000);
+  const [out] = callSkill("k6", "swe-factory:land", e, { path: big });
+  assert.match(out.systemMessage ?? "", /about 200k tokens.*\/swe-factory:land/);
+  assert.deepEqual(callSkill("k6", "swe-factory:shift", e, { path: big }), [{}]);
+  assert.equal(onPrompt(prompt("k6", "/swe-factory:land", big), e), null);
+});
+
+test("a ship skill Claude starts while a ship command runs is recorded without the suggestion, which a typed command still gets", () => {
+  const e = env();
+  const big = transcript(200000);
+  onPrompt(prompt("k7", "/swe-factory:fix-me", transcript(1000)), e);
+  assert.deepEqual(callSkill("k7", "swe-factory:pr-review", e, { path: big }), [{}], "no suggestion mid-run");
+  assert.deepEqual(readState("k7", e), { command: "swe-factory:pr-review" });
+  assert.match(onPrompt(prompt("k7", "/swe-factory:land", big), e)?.systemMessage ?? "", /about 200k tokens/);
+});
+
+test("a ship skill Claude starts by its short name counts as swe-factory:<name>", () => {
+  const e = env();
+  callSkill("k8", "shift", e);
+  assert.equal(readState("k8", e).command, "swe-factory:shift");
+  for (const skill of ["grilling", "SHIFT", "../skills/land", "land ", "constructor"]) callSkill("k8", skill, e);
+  assert.equal(readState("k8", e).command, "swe-factory:shift", "a name that isn't one of ship's skills changes nothing");
+});

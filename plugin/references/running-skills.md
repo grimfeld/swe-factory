@@ -1,6 +1,13 @@
 # Running another skill
 
-The ship skills, `implement-spec`, `to-tickets` and `retro` are all user-invoked only (`disable-model-invocation: true`), except the ship skills `version` and `shift`, which stay model-invocable (`shift` so `/loop /swe-factory:shift` can run it on each firing). The Skill tool refuses the others, so one skill can't call another with it. Run them by reading them instead:
+Call a skill with the Skill tool when it lists it, passing the arguments. Call a ship skill only by its full name, `swe-factory:<name>`: a project can have its own skill with the same short name. Follow it in this session to the end, then go back to the caller's next step. Where the caller says it replaces or skips one of the skill's steps, the caller wins.
+
+Don't use the Skill tool for:
+- **a user-invoked skill** (`disable-model-invocation: true`): `implement-spec`, `to-tickets` and `retro`, and the ship skill `project-me`, which only the user starts: never run it for them, by reading it either;
+- **a ship skill, when the skill you're following was itself read from a file**, such as in a routine's session or from a clone: read the next one from that same plugin root, even if the Skill tool lists it, because the listed copy may be another version;
+- **any skill the Skill tool doesn't list**, or in a subagent without the Skill tool.
+
+Run those, `project-me` apart, by reading them instead:
 
 1. **Find its `SKILL.md`.**
    - A ship skill: `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`.
@@ -11,8 +18,6 @@ The ship skills, `implement-spec`, `to-tickets` and `retro` are all user-invoked
    - `${CLAUDE_PLUGIN_ROOT}`: the plugin's root, two folders above a ship skill's `SKILL.md`.
    - `$ARGUMENTS`: the arguments the caller passes.
 3. **Follow it in this session, to the end.** Then go back to the caller's next step. Where the caller says it replaces or skips one of the skill's steps, the caller wins.
-
-Skills without that flag, such as `grilling` and `domain-modeling`, are still called with the Skill tool.
 
 ## Subagents' scratch folders
 

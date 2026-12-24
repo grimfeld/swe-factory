@@ -1,7 +1,6 @@
 ---
 name: retro-issues
-description: Run a retro on a coding session, drop the findings open issues and PRs already cover, and file the rest as specs labelled `retro` + `spec:ready` once the user picks them, grilling where a finding needs their decision.
-disable-model-invocation: true
+description: Run a retro on a coding session, drop the findings open issues and PRs already cover, and file the rest as specs labelled `retro` + `spec:ready` once the user picks them, grilling where a finding needs their decision. Run it when the user asks for it or another skill calls for it.
 argument-hint: "[session]  (default: the current one)"
 ---
 

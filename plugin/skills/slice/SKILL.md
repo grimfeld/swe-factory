@@ -1,7 +1,6 @@
 ---
 name: slice
-description: Size a spec:ready spec and cut it so each PR it produces takes about ten minutes to review. Keep it as one spec, or split it into specs that ship on their own (with the user's OK), then break each into tickets that are built as local commits on one branch. Run on one spec, or on every spec:ready spec.
-disable-model-invocation: true
+description: Size a spec:ready spec and cut it so each PR it produces takes about ten minutes to review. Keep it as one spec, or split it into specs that ship on their own (with the user's OK), then break each into tickets that are built as local commits on one branch. Run on one spec, or on every spec:ready spec. Run it when the user asks for it or another skill calls for it.
 argument-hint: "#<issue> | all [unattended]"
 ---
 

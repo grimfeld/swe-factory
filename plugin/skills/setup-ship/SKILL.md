@@ -1,7 +1,6 @@
 ---
 name: setup-ship
-description: Set up a repository so reviewed PRs ship with one command. A `ship` label approves a PR, and `/swe-factory:land` lands every approved PR, stacked ones after their parents. A required status and a ruleset keep unlabelled PRs off the default branch. Run once per project, or again to update or upgrade it.
-disable-model-invocation: true
+description: Set up a repository so reviewed PRs ship with one command. A `ship` label approves a PR, and `/swe-factory:land` lands every approved PR, stacked ones after their parents. A required status and a ruleset keep unlabelled PRs off the default branch. Run once per project, or again to update or upgrade it. Run it only when the user asks for it, or a skill they started calls for it.
 argument-hint: "[owner/repo] (default: the current repository)"
 ---
 
