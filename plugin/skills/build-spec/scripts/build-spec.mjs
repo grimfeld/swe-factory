@@ -108,7 +108,7 @@ import { clearWait, originHead, parseSpecs, privateDirProblem } from "./builder-
 import { listFolders, prune as prunePrs } from "./ship-media.mjs";
 import { ensureHeartbeat, startHeartbeat } from "./heartbeat.mjs";
 import { count as countTokens, columns, loadPrices } from "./token-usage.mjs";
-import { latestByCheck } from "../../../scripts/check-runs.mjs";
+import { latestByCheck, MAX_ERRORS, NONE_GRACE_MS, PASSING, sleep } from "../../../scripts/check-runs.mjs";
 import { NIGHT_SHIFT_MARK, SHIFT_ENDING_STATUSES, TRUSTED_AUTHORS, statusJson } from "../../shift/scripts/statuses.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -770,17 +770,13 @@ function tryIt({ o, repo, issue, pr, defaultBranch }) {
 
 // ---- ci-wait
 
-const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
-
-// Each check, by name and app, by its latest run, with its Actions ids.
+// The latest run of each check (a check is its name and app), with its Actions ids.
 export function latestRuns(runs) {
   return latestByCheck(runs, (r) => [r.name, r.app]).map((r) => {
     const run = /\/actions\/runs\/(\d+)/.exec(r.details_url ?? "")?.[1] ?? null;
     return { name: r.name, status: r.status, conclusion: r.conclusion, job_id: run ? r.id : null, run_id: run ? Number(run) : null };
   });
 }
-
-const PASSING = new Set(["success", "neutral", "skipped"]);
 
 function ciWait(o) {
   const pr = specNumber(o._[1]);
@@ -789,7 +785,7 @@ function ciWait(o) {
   if (!(minutes > 0 && minutes <= 120)) fail("--minutes is 1 to 120");
   const poll = Number(process.env.SHIP_CI_POLL_SECONDS ?? 30);
   const end = Date.now() + minutes * 60_000;
-  const noneBy = Date.now() + Math.min(120_000, minutes * 60_000);
+  const noneBy = Date.now() + Math.min(NONE_GRACE_MS, minutes * 60_000);
   try {
     return waitForChecks({ pr, repo, poll, end, noneBy });
   } finally {
@@ -806,7 +802,7 @@ function waitForChecks({ pr, repo, poll, end, noneBy }) {
       checks = latestRuns(ghJson(["api", `repos/${repo}/commits/${head}/check-runs?per_page=100`, "--jq", "[.check_runs[] | {id, name, status, conclusion, started_at, details_url, app: .app.id}]"]));
       errors = 0;
     } catch (e) {
-      if (++errors >= 5) fail(e.message);
+      if (++errors >= MAX_ERRORS) fail(e.message);
     }
     try { ensureHeartbeat(); } catch { /* the heartbeat never blocks the wait */ }
     const done = checks.length > 0 && checks.every((c) => c.status === "completed");
