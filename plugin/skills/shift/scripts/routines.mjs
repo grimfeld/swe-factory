@@ -5,7 +5,7 @@
 // grimfeld/swe-factory's main (plugin/skills/shift/templates/) and follows it, so a change to those instructions reaches every routine once
 // it merges, with no setup re-run. The session learns which issue or PR fired it from the trigger
 // context, and checks the label itself. A land routine the owner runs by hand has no trigger context: it lands every
-// PR carrying `ship`. Routines created before that keep a prompt that always says a GitHub event started them, so
+// PR carrying `ship` and not `changes-requested`. Routines created before that keep a prompt that always says a GitHub event started them, so
 // land-trigger.md tells the two apart itself.
 //
 //   routineBody({repo, kind, shipping}) → the RemoteTrigger `create` body

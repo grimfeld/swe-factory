@@ -27,6 +27,8 @@ Land only when the PR is open, not a draft, carries `ship`, doesn't carry `chang
 
 ### Started by hand
 
+Begin whatever you report, a stop included, with `started by hand (no trigger details found)`.
+
 The repository is the checkout's. List its open, non-draft PRs carrying `ship` and not `changes-requested` (sent back by the owner), numbers only:
 
 ```
@@ -49,6 +51,6 @@ Don't check the last label added here. That check tells whether the label that f
 
 ## 3. Land
 
-Don't call the plugin's skills with the Skill tool here, nested ones included: it may hold another version. Read `<root>/skills/land/SKILL.md` and follow it as run with **no arguments**, with `<root>` as the plugin root, as `<root>/references/running-skills.md` says. With no arguments it adds `ship` to nothing: it lands exactly the PRs that carry it, parents before their children, and comments on each one it can't land. It removes `ship` only from a PR with commits pushed after the label was added, as its step 4.1 says. Another landing session may be running for another PR at the same time: a PR it already merged, or a push it rejects, is not an error to fix. Note it and go on.
+Don't call the plugin's skills with the Skill tool here, nested ones included: it may hold another version. Read `<root>/skills/land/SKILL.md` and follow it as run with **no arguments**, with `<root>` as the plugin root, as `<root>/references/running-skills.md` says. With no arguments it adds `ship` to nothing: it lands only PRs that carry it, less those the land skill skips (a draft, or one carrying `changes-requested`, say), parents before their children, and comments on each one it can't land. It removes `ship` only from a PR with commits pushed after the label was added, as its step 4.1 says. Another landing session may be running for another PR at the same time: a PR it already merged, or a push it rejects, is not an error to fix. Note it and go on.
 
-End with its report, after one line saying how this run was started: `started by GitHub for #<n>`, or `started by hand (no trigger details found)`.
+End with its report, after one line saying how this run was started: `started by GitHub for #<n>`, or the by-hand line above.

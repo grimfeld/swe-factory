@@ -70,7 +70,7 @@ Approval is per PR. Never label a PR the user didn't name to land, not even the 
    - a PR the user didn't name, when step 2 says to land only the named ones ("not named");
    - a PR the user excluded ("excluded by the user");
    - a draft ("draft");
-   - a PR carrying `changes-requested`, which the user sent back ("sent back: remove `changes-requested` to land it"). Leave both labels on;
+   - a PR carrying `changes-requested`, which the user sent back ("sent back: remove `changes-requested`, then land it again"). Leave both labels on;
    - a PR whose head branch is on a fork ("head branch is on a fork, can't push to it");
    - a PR whose head or base branch name has anything but letters, digits, `.`, `_`, `/` and `-` ("branch name isn't safe to pass to a shell"). Branch names go into your commands, so check each against `^[A-Za-z0-9._][A-Za-z0-9._/-]*$` (no leading `-`, which git would read as an option) before using it.
 3. **Stacks:** a PR whose base is another open PR's head branch is that PR's child.
@@ -189,7 +189,7 @@ gh api -X PUT repos/{owner}/{repo}/pulls/<n>/merge -f merge_method=<method> -f s
 
 Without `gh`, use the GitHub MCP merge tool (`merge_pull_request`) with the same method. It takes no SHA, so read the PR again right before it and stop the PR (4.6, `branch-changed`) if its head isn't `<sha>`. Wait for checks by reading `pull_request_read` `get_check_runs` every 30 seconds, 30 minutes at most.
 
-If the `ship` status is still pending, GitHub may refuse at first: wait for `gate` on that SHA (one blocking wait, 2 minutes at most), check the label is still on, and try once more.
+If the `ship` status is still pending, GitHub may refuse at first: wait for `gate` on that SHA (one blocking wait, 2 minutes at most), read the PR again and repeat every check made before the first try (`ship` still on, no `changes-requested`, the base, the head), and try once more.
 
 **GitHub refuses:** stop the PR (4.6), quoting its error:
 

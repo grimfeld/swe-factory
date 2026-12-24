@@ -10,13 +10,16 @@ Nothing else merges: the `ship` commit status is required by the ruleset on `mai
 pending until the label is on.
 
 The label is the whole approval: adding it means you have read the PR, its review section and its comments.
-`/swe-factory:land` then merges every `ship` PR without asking anything more.
+`/swe-factory:land` then merges it without asking anything more.
+
+A PR you sent back (`changes-requested`) isn't landed while it carries that label, even with `ship` on. Remove the
+label, then start a landing again: removing it starts none.
 
 1. An agent opens the PR as a **draft** while it works.
 2. It marks the PR ready only when local checks pass, `/swe-factory:pr-review` has run (label `pr-reviewed`) and the
    review section is in the description.
 3. You read the review section and comments, and approve it (`ship`), or leave it unlabelled.
-4. `/swe-factory:land` lands every PR carrying `ship`. `/swe-factory:land <pr>...` adds `ship` to the PRs you name first.
+4. `/swe-factory:land` lands every PR carrying `ship` and not `changes-requested`. `/swe-factory:land <pr>...` adds `ship` to the PRs you name first.
 
 Dependabot patch updates and GitHub Actions updates get `ship` from `ship.yml` and land with the next `/swe-factory:land`.
 
@@ -29,7 +32,7 @@ them and add `ship` again to land it.
 `/swe-factory:land` is an agent, run when you start it. `ship.yml` lands nothing:
 its `gate` job only sets the required `ship` status.
 
-For each open, non-draft PR carrying `ship`, parents before the PRs stacked on them, the agent:
+For each open, non-draft PR carrying `ship` and not `changes-requested`, parents before the PRs stacked on them, the agent:
 
 1. merges `main` into it (a merge commit, never a rebase or a force-push), resolves any conflict, and pushes;
 2. waits for its checks;
