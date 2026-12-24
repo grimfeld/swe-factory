@@ -477,14 +477,16 @@ test("cli ci-wait: red with the failing check's ids, and the wait cleared", () =
   assert.deepEqual(r.json.failing, [{ name: "check", status: "completed", conclusion: "failure", job_id: 7, run_id: 70 }]);
 });
 
-// ci-wait on a fake clock (fake-clock.mjs), the check runs being a timeline, [[<second it starts>, <runs>], …].
+// ci-wait on a fake clock (fake-clock.mjs), the check runs being a timeline, [[<second it starts>, <runs>], …]; null runs fail the read.
 function timedWait(runs) {
   const dir = mkdtempSync(join(tmpdir(), "build-spec-gh-")), bin = join(dir, "gh"), log = join(dir, "log");
   writeFileSync(bin, `#!/usr/bin/env node
 const second = Number(process.env.FAKE_SECOND);
 if (process.argv.some((a) => a.includes("/pulls/"))) { process.stdout.write(${JSON.stringify(JSON.stringify({ sha: SHA }))}); process.exit(); }
 require("fs").appendFileSync(${JSON.stringify(log)}, second + "\\n");
-process.stdout.write(JSON.stringify(${JSON.stringify(runs)}.filter(([at]) => at <= second).at(-1)[1]));
+const now = ${JSON.stringify(runs)}.filter(([at]) => at <= second).at(-1)[1];
+if (!now) { process.stderr.write("HTTP 503"); process.exit(1); }
+process.stdout.write(JSON.stringify(now));
 `);
   chmodSync(bin, 0o755);
   const r = spawnSync("node", ["--import", CLOCK, script, "ci-wait", "20", "--repo", "acme/app"], { encoding: "utf8", timeout: 20_000, env: { ...process.env, SHIP_GH: bin, SHIP_BUILDER_MARKERS: join(dir, "markers"), CLAUDE_CODE_SESSION_ID: "sess-test", SHIP_HEARTBEAT: "off", SHIP_CI_POLL_SECONDS: "30" } });
@@ -500,6 +502,7 @@ test("cli ci-wait: green gives CI 2 minutes to register, whatever ship.yml's job
   assert.deepEqual(timedWait([[0, [...ship, run(3, "ci", null)]], [300, [...ship, run(3, "ci", "success")]]]), ["green", 300], "no wait on top of a longer CI");
   assert.deepEqual(timedWait([[0, [...ship, run(3, "ci", "failure")]]]), ["red", 0]);
   assert.deepEqual(timedWait([[0, []]]), ["none", 120]);
+  assert.deepEqual(timedWait([[0, ship], [90, null], [150, [...ship, run(3, "ci", "failure")]]]), ["red", 150], "a green read before the 2 minutes doesn't stand when the read at 2 minutes fails");
 });
 
 test("cli ci-wait: a wait that fails still clears the recorded wait", () => {
