@@ -10,7 +10,7 @@ How ship works for a managed repo:
 1. The owner grills a spec until it's `spec:ready`.
 2. GitHub fires the repo's **build routine**: a cloud session slices, builds, reviews and fixes it, and leaves a PR for the owner. Its instructions are `templates/build-trigger.md`, which the routine fetches from main each time, so they change by merging.
 3. The owner tries the PR and adds `ship`.
-4. GitHub fires the repo's **land routine**: a cloud session lands it (`templates/land-trigger.md`, fetched the same way). If a `ship` label didn't start it, the owner can run the routine from its page on claude.ai, with no text: it lands every open, non-draft PR carrying `ship`.
+4. GitHub fires the repo's **land routine**: a cloud session lands it (`templates/land-trigger.md`, fetched the same way). If a `ship` label didn't start it, the owner can run the routine from its page on claude.ai, with no text: it lands every open, non-draft PR carrying `ship` and not `changes-requested`.
 
 Nothing on the Mac has to run for that. The shift's own part is what GitHub can't trigger: recovering builds that died or stuck for a mechanical reason, copying the owner's dashboard answers into stuck specs, keeping testable copies of PRs flagged for manual testing, and writing the dashboard's snapshot. With no argument, `/swe-factory:shift` runs one **pass** of that; the arguments manage the shift. Run what the argument names, then stop.
 
@@ -47,7 +47,7 @@ Creates the repo's build and land routines, so GitHub starts its builds and land
    3. `shift.mjs webhook-body --repo <owner/repo> --kind <kind> --routine <id>` prints the GitHub trigger. `RemoteTrigger` `create_webhook_trigger` with it, as is, and check that the answer shows the filter.
    4. `shift.mjs routines <owner/repo> --add <id>`.
 3. **Retiring an older pair:** for each id `routines <owner/repo>` listed before this run, `RemoteTrigger` `update` it with `{"enabled": false, "name": "retired-<its name>"}`, then `routines --remove <id>`. A disabled routine doesn't fire. The API can't delete one: say the owner can delete it on its page.
-4. Report the two routines' links, that labelling a spec `spec:ready` now starts its build within seconds, and that the land routine (not the build one) can also be run by hand from its page, with no text, to land every PR carrying `ship`. Each `spec:ready` label starts one build session, and `shipping.md`'s Build cap (default 3) bounds how many build at once: a session over it relabels its spec `spec:queued`, and each build that ends starts the next one. **To pause a repo,** disable its build routine on claude.ai.
+4. Report the two routines' links, that labelling a spec `spec:ready` now starts its build within seconds, and that the land routine (not the build one) can also be run by hand from its page, with no text, to land every PR carrying `ship` and not `changes-requested`. Each `spec:ready` label starts one build session, and `shipping.md`'s Build cap (default 3) bounds how many build at once: a session over it relabels its spec `spec:queued`, and each build that ends starts the next one. **To pause a repo,** disable its build routine on claude.ai.
 
 ## add <owner/repo>
 

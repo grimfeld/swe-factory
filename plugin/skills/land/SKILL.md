@@ -6,7 +6,7 @@ argument-hint: "[#pr ...]  (none: land the PRs already labelled `ship`)"
 
 # Land
 
-The user has reviewed PRs and approved some with the `ship` label. `ship` is the whole approval: it means they read the PR and its comments, as it was when they added the label. A PR with commits pushed after that, other than your own merges and fixes, isn't approved any more: you remove `ship`, comment listing those commits, and land the rest (4.1). You land every other PR carrying it (fewer when step 2 says so), one at a time, parents before their stacked children:
+The user has reviewed PRs and approved some with the `ship` label. `ship` is the whole approval: it means they read the PR and its comments, as it was when they added the label. A PR with commits pushed after that, other than your own merges and fixes, isn't approved any more: you remove `ship`, comment listing those commits, and land the rest (4.1). You land every other PR carrying it (fewer when step 2 says so, and never one the user sent back with `changes-requested`), one at a time, parents before their stacked children:
 
 1. merge the default branch into it, resolve any conflict, and push;
 2. wait for its checks;
@@ -58,6 +58,7 @@ With no arguments, skip the rest of this step: the batch is what already carries
 For each `#n` given, read it with only the fields you need (`gh api repos/{owner}/{repo}/pulls/<n> --jq '{state, merged, draft, labels: [.labels[].name], base: .base.ref, sha: .head.sha}'`). Every PR read in this skill uses this filter, so no title or body reaches you:
 - **Closed or merged:** refuse it, with the reason. Don't label it.
 - **Draft:** refuse it, with the reason. Don't label it.
+- **Sent back** (it carries `changes-requested`): refuse it, saying to remove that label first. Don't label it.
 - **Otherwise:** add `ship` if it hasn't got it (`gh api repos/{owner}/{repo}/issues/<n>/labels -f 'labels[]=ship'`).
 
 Approval is per PR. Never label a PR the user didn't name to land, not even the parent of one they did.
@@ -69,6 +70,7 @@ Approval is per PR. Never label a PR the user didn't name to land, not even the 
    - a PR the user didn't name, when step 2 says to land only the named ones ("not named");
    - a PR the user excluded ("excluded by the user");
    - a draft ("draft");
+   - a PR carrying `changes-requested`, which the user sent back ("sent back: remove `changes-requested` to land it"). Leave both labels on;
    - a PR whose head branch is on a fork ("head branch is on a fork, can't push to it");
    - a PR whose head or base branch name has anything but letters, digits, `.`, `_`, `/` and `-` ("branch name isn't safe to pass to a shell"). Branch names go into your commands, so check each against `^[A-Za-z0-9._][A-Za-z0-9._/-]*$` (no leading `-`, which git would read as an option) before using it.
 3. **Stacks:** a PR whose base is another open PR's head branch is that PR's child.
@@ -83,7 +85,7 @@ Work in a worktree of your own (`git worktree add --detach <dir> origin/<default
 
 ### 4.1 Still approved?
 
-Read the PR again (with the filter from step 2). If it's closed, a draft, or no longer carries `ship` (the user changed their mind), skip it with that reason. If its base isn't the default branch, stop it (4.6) with "base is `<branch>`, not `<default>`". Its children wait.
+Read the PR again (with the filter from step 2). If it's closed, a draft, no longer carries `ship` (the user changed their mind), or carries `changes-requested` (sent back), skip it with that reason. If its base isn't the default branch, stop it (4.6) with "base is `<branch>`, not `<default>`". Its children wait.
 
 **Approval is pinned to a commit.** `ship` approves the PR as it was when the label was added. Check that nothing was pushed since, other than your own commits:
 
@@ -179,7 +181,7 @@ land: check [<name>](<link>) failed after I merged `<default>` into this PR, and
 
 ### 4.5 Merge
 
-Read the PR again first (with the filter from step 2). If it no longer carries `ship` (the user changed their mind during the wait), skip it with "`ship` removed". If its base isn't the default branch, stop it (4.6) with "base is `<branch>`, not `<default>`": merging would land it in another branch. Then merge through the API, with the merge method from `docs/agents/shipping.md` and the SHA you checked, so nothing pushed after your wait lands unchecked:
+Read the PR again first (with the filter from step 2). If it no longer carries `ship` (the user changed their mind during the wait), skip it with "`ship` removed"; if it now carries `changes-requested`, skip it as sent back. If its base isn't the default branch, stop it (4.6) with "base is `<branch>`, not `<default>`": merging would land it in another branch. Then merge through the API, with the merge method from `docs/agents/shipping.md` and the SHA you checked, so nothing pushed after your wait lands unchecked:
 
 ```
 gh api -X PUT repos/{owner}/{repo}/pulls/<n>/merge -f merge_method=<method> -f sha=<sha>
@@ -250,7 +252,7 @@ One line per PR, each linked, in landing order:
 - **Started:** one line for the waiting specs `promote` moved to `spec:ready`, `started #51, #52`, or its error.
 - **Stopped:** `stopped #13 <url>: couldn't tell what ship approved: <why>` / `the sides contradict in <files>: <decision to make>` / `conflict in <files>: local checks fail after resolving` / `check <name> failed` / `check <name> still fails after <n> fixes` / `check <name> didn't finish in 30 minutes` / `GitHub refused: <error>` / `push rejected` / `base is <branch>, not <default>` / `couldn't retarget it`.
 - **Refused after approval:** `refused #15 <url>: pushed after approval (<short shas>)` or `force-pushed after approval`; `ship` removed.
-- **Skipped:** `skipped #14 <url>: <reason>`: not named, excluded by the user, draft, fork, closed, `ship` removed, waiting on #<parent> (not approved, skipped, stopped, or refused).
+- **Skipped:** `skipped #14 <url>: <reason>`: not named, excluded by the user, draft, sent back, fork, closed, `ship` removed, waiting on #<parent> (not approved, skipped, stopped, or refused).
 - **Refused:** the named PRs step 2 refused, with the reason.
 
 End with the counts: `<n> merged, <n> stopped, <n> refused after approval, <n> skipped, <n> refused`.

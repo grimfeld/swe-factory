@@ -1171,7 +1171,7 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
     const gate = gateOf(full, null);
     const land = gate.ok ? landFor(pipe?.prs, loads.get(full)?.ship?.version) : null;
     let off = gate.ok ? null : gate.note;
-    if (land?.off === "no-ship") off = ["No PR here carries ship: approve one first."];
+    if (land?.off === "no-ship") off = ["No approved PR to land here: approve one first (a PR sent back, with changes-requested, is skipped)."];
     else if (land?.off) off = [`Needs ship.yml version ${MIN_SHIP_VERSION} or later: run /swe-factory:setup-ship to upgrade.`];
     const running = act?.status === "running";
     const waiting = choosing.holder() !== null && choosing.holder() !== key;

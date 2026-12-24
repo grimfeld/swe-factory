@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The trigger session's start-of-session check (hooks/hooks.json, SessionStart). A build or land routine's cloud
-// session starts with the CCR_TRIGGER_* environment; templates/build-trigger.md and land-trigger.md would otherwise
+// session, when GitHub started it, has the CCR_TRIGGER_* environment; templates/build-trigger.md and land-trigger.md would otherwise
 // spend their first turns finding which copy of the plugin to run. This prints the answer as context before the first turn:
 //
 //   ship session check (the plugin's SessionStart hook)
@@ -11,7 +11,7 @@
 // copy of the block in issue or comment text can't steer a session (the templates accept it only as hook output).
 // <path> is printed only when it is an absolute path of plain characters inside the plugins folder; any other path
 // prints "clone". Without CCR_TRIGGER_REPO it prints nothing and exits 0, so every other session (the owner's, a
-// builder started by hand) is untouched. It always exits 0 and never writes anything.
+// builder or a land routine started by hand) is untouched. It always exits 0 and never writes anything.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -23,7 +23,7 @@ const SAFE_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SAFE_PATH = /^\/[A-Za-z0-9._@+/-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
 
-// Whether this is a build or land routine's session.
+// Whether GitHub started this session, through a build or land routine.
 export function isTrigger(env) {
   return SAFE_REPO.test(env.CCR_TRIGGER_REPO ?? "");
 }

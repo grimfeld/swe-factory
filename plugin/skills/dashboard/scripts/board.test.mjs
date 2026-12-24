@@ -1515,14 +1515,15 @@ test("pipeline: Blocked holds ready PRs with a failing check or a conflict, revi
   assert.deepEqual(p.prs.blocked.map((i) => i.notes), [[{ text: "e2e: timed out", url: null }], [{ text: "conflicts with main", url: null }]]);
 });
 
-test("pipeline: a PR fitting several stages is in exactly one: Blocked, then Approved, then Being adjusted, then To review", () => {
+test("pipeline: a PR fitting several stages is in exactly one: Blocked, then Being adjusted, then Approved, then To review", () => {
   const red = { check_runs: [failingRun("e2e")], statuses: [] };
   const prs = [
     ownPr(1, ["pr-reviewed", "ship", "changes-requested"]), ownPr(2, ["pr-reviewed", "ship", "changes-requested"]),
     ownPr(3, ["pr-reviewed", "changes-requested"]), ownPr(4, ["pr-reviewed"]),
   ];
   const p = pipeline("acme/app", [], prs, { 1: red }, NOW);
-  assert.deepEqual(stageOf(p, "prs"), { toReview: [4], approved: [2], adjusting: [3], blocked: [1] });
+  assert.deepEqual(stageOf(p, "prs"), { toReview: [4], approved: [], adjusting: [2, 3], blocked: [1] });
+  assert.deepEqual(landFor(p.prs, 3), { off: "no-ship" }, "/swe-factory:land skips a PR sent back, blocked or not");
   const all = Object.values(p.prs).flat().map((i) => i.number).sort();
   assert.deepEqual(all, [1, 2, 3, 4], "each once");
 });
