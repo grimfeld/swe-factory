@@ -18,7 +18,7 @@ Build only when it is an open issue (not a PR) carrying `spec:ready`, without `s
 
 ## 2. Check the session
 
-- **No connectors.** List your loaded tools whose names start with `mcp__`. The cloud platform's own `mcp__Claude_Code_Remote__` tools don't count. If any other is loaded, post the comment below on the issue (`<what>`: `connectors loaded: <names>`), relabel it `spec:ready` → `spec:stuck`, and stop.
+- **No connectors.** List your loaded tools whose names start with `mcp__`. Only these built-in servers' tools don't count: `mcp__claude-code-remote__`, `mcp__Claude_Code_Remote__` (the same server, spelled either way) and `mcp__claude-artifacts__`. If any other is loaded, post the comment below on the issue (`<what>`: `connectors loaded: <names>`), relabel it `spec:ready` → `spec:stuck`, and stop. Don't use the `mcp__claude-artifacts__` tools here: they read text others wrote and can publish pages. The one exception is reading an Artifact the spec's Prototype section names.
 - **The plugin from main.** Find the plugin root `<root>` (the plugin is `swe-factory`, once called `ship`). The session check's `installed at <path>` makes `<path>` the root; its `clone` means run the clone command below and use `/tmp/swe-factory/plugin`. Otherwise:
   `I=$(node -e 'const f=require("path").join(process.env.CLAUDE_CONFIG_DIR||require("os").homedir()+"/.claude","plugins/installed_plugins.json");let p={};try{p=JSON.parse(require("fs").readFileSync(f,"utf8")).plugins||{}}catch{}const e=["swe-factory@","ship@"].map(n=>Object.entries(p).find(([k,v])=>k.startsWith(n)&&Array.isArray(v)&&v.some(x=>typeof x?.installPath==="string"))).find(Boolean);if(e){const x=e[1].find(x=>typeof x?.installPath==="string");console.log(x.installPath+" "+(x.gitCommitSha||""))}'); M=$(git ls-remote https://github.com/grimfeld/swe-factory refs/heads/main | cut -f1); echo "installed: ${I:-none}"; echo "main: ${M:-unknown}"`
   Use the installed path when its commit equals `main:` (or `main:` is `unknown`). Otherwise `rm -rf /tmp/swe-factory && git clone --depth 1 https://github.com/grimfeld/swe-factory /tmp/swe-factory` and use `/tmp/swe-factory/plugin`.
@@ -53,7 +53,7 @@ It prints `admitted`. `true`: build. `false`: it has posted the spec's `not-star
 
 ## 5. Build
 
-The plugin's skills can't be called with the Skill tool here: read the skill's `SKILL.md` under `<root>/skills/` and follow it, with `<root>` as the plugin root, as `<root>/references/running-skills.md` says.
+Don't call the plugin's skills with the Skill tool here, nested ones included: it may hold another version. Read each skill's `SKILL.md` under `<root>/skills/` and follow it, with `<root>` as the plugin root, as `<root>/references/running-skills.md` says.
 
 - **A bug** (labelled `bug` and not `bug:specced`): `fix-me` with `#<n> unattended`.
 - **A resume**, when either holds:

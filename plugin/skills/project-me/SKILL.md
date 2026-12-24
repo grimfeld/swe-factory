@@ -63,7 +63,7 @@ On the yes, in this order:
 
 ## Hand over to `/swe-factory:setup-ship`
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/setup-ship/SKILL.md` and follow it in this session to the end, as `${CLAUDE_PLUGIN_ROOT}/references/running-skills.md` says. This session replaces setup-ship's step 2 recommendations with this session's answers, offered as recommendations it still asks about:
+Run `setup-ship`, as `${CLAUDE_PLUGIN_ROOT}/references/running-skills.md` says. This session replaces setup-ship's step 2 recommendations with this session's answers, offered as recommendations it still asks about:
 
 - **Merge method:** merge. **Required checks:** `check`; it ran on the foundation and runs on setup-ship's own PR, which merges before the ruleset is applied. **Local checks:** the task tier's commands. **Bookkeeping files:** none.
 - **Try it:** Previews from the host (or "none"), Run a branch and Serve from the scaffold's dev script, as setup-ship's step 1.4 would propose them.

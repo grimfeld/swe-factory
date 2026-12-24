@@ -44,6 +44,16 @@ test("routines: a land routine runs the land prompt; a Model line overrides the 
   assert.match(template, /the last label added was `ship`/);
 });
 
+test("templates: the session check lets through exactly the built-in servers, and any other still stops the session", () => {
+  for (const kind of ["build", "land"]) {
+    const template = readFileSync(join(HERE, "..", "templates", `${kind}-trigger.md`), "utf8");
+    const rule = template.split("\n").find((l) => l.startsWith("- **No connectors.**"));
+    const [, allowed] = rule.match(/Only these built-in servers' tools don't count: (.*?)\. If any other is loaded, /) ?? [];
+    assert.deepEqual(allowed?.match(/`[^`]+`/g), ["`mcp__claude-code-remote__`", "`mcp__Claude_Code_Remote__`", "`mcp__claude-artifacts__`"], kind);
+    assert.match(rule, /Don't use the `mcp__claude-artifacts__` tools here/, kind);
+  }
+});
+
 test("routines: refusals: no Cloud environment, a bad repo, a bad kind", () => {
   assert.throws(() => routineBody({ repo: "acme/app", kind: "build", shipping: "nothing" }), /no Cloud environment in shipping\.md/);
   assert.throws(() => routineBody({ repo: "acme app", kind: "build", shipping: SHIPPING }), /owner\/repo/);
