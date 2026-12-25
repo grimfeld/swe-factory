@@ -267,14 +267,27 @@ const renamed = (text) => text.replaceAll("/ship:", "/swe-factory:").replace("`s
 
 test("version 12 changes only the plugin's name: ship.yml's comments and shipping.md's commands", () => {
   const read = (f) => readFileSync(join(templates, f), "utf8");
-  const [yml11, yml12] = [read("history/ship.v11.yml"), read("ship.yml")];
+  const [yml11, yml12] = [read("history/ship.v11.yml"), read("history/ship.v12.yml")];
   assert.equal(yml12.split("\n")[0], "# ship.yml version: 12");
   const body = (y) => y.split("\n").slice(1).join("\n");
   assert.equal(body(yml12), renamed(body(yml11)));
   assert.doesNotMatch(yml12, /\/ship:/);
-  const [md11, md12] = [read("history/shipping.v11.md"), read("shipping.md")];
+  const [md11, md12] = [read("history/shipping.v11.md"), read("history/shipping.v12.md")];
   assert.equal(md12, renamed(md11));
   assert.doesNotMatch(md12, /\/ship:|`ship` plugin/);
+});
+
+test("version 13 changes only ship.yml's version line, and says in shipping.md that a PR sent back isn't landed", () => {
+  const read = (f) => readFileSync(join(templates, f), "utf8");
+  const [yml12, yml13] = [read("history/ship.v12.yml"), read("ship.yml")];
+  assert.equal(yml13.split("\n")[0], "# ship.yml version: 13");
+  const body = (y) => y.split("\n").slice(1).join("\n");
+  assert.equal(body(yml13), body(yml12));
+  const [md12, md13] = [read("history/shipping.v12.md"), read("shipping.md")];
+  assert.doesNotMatch(md12, /isn't landed while it carries/);
+  assert.match(md13, /A PR you sent back \(`changes-requested`\) isn't landed while it carries that label, even with `ship` on\./);
+  assert.match(md13, /For each open, non-draft PR carrying `ship` and not `changes-requested`,/);
+  assert.doesNotMatch(md13, /every `ship` PR without|lands every PR carrying `ship`\./);
 });
 
 test("shipping.md from version 11: the Build cap line under Shift, approval pinned to a commit, the queued label", () => {
@@ -294,7 +307,7 @@ test("shipping.md from version 11: the Build cap line under Shift, approval pinn
 test("this repo's own shipping.md and ship.yml are the current templates rendered with its values", () => {
   const root = join(templates, "..", "..", "..", "..");
   assert.equal(render(join(templates, "shipping.md"), thisRepo).stdout, readFileSync(join(root, "docs", "agents", "shipping.md"), "utf8"));
-  assert.equal(readFileSync(join(root, ".github", "workflows", "ship.yml"), "utf8").split("\n")[0], "# ship.yml version: 12");
+  assert.equal(readFileSync(join(root, ".github", "workflows", "ship.yml"), "utf8").split("\n")[0], "# ship.yml version: 13");
 });
 
 test("version 8 renders from history as released: version 9 without its Shift section", () => {

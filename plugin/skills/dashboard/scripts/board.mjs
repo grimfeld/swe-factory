@@ -103,7 +103,7 @@ function trustedReview(project, pr) {
 // and the PR it is stacked on (landsAfter). openPrs: the project's open PRs. → { review, action, landsAfter }.
 export function prFacts(project, pr, openPrs) {
   const review = trustedReview(project, pr);
-  return { review, action: prAction(pr, review), landsAfter: isOpenPr(pr) ? landsAfter(project, pr, openPrs) : null };
+  return { review, action: prAction(pr, review), sentBack: names(pr.labels).includes("changes-requested"), landsAfter: isOpenPr(pr) ? landsAfter(project, pr, openPrs) : null };
 }
 
 // The label step a PR offers, the two /swe-factory:land takes (skills/land/SKILL.md): Approve on an open,
@@ -627,11 +627,12 @@ export const PIPELINE = {
 // (stuck, then draft), else the earlier in the pipeline.
 const SPEC_STAGE = [["spec:stuck", "stuck"], ["spec:draft", "draft"], ["spec:ready", "ready"], ["spec:queued", "queued"], ["spec:waiting", "waiting"], ["spec:building", "building"], ["spec:in-review", "inReview"]];
 // An own-repo ready PR's stage: the first that matches, so a PR is in one at most. Blocked first (an
-// approved PR that fails or conflicts can't land), then Approved, Being adjusted, To review (Review's rule).
+// approved PR that fails or conflicts can't land), then Being adjusted (/swe-factory:land skips a PR sent
+// back, `ship` or not), Approved, To review (Review's rule).
 const PR_STAGE = [
   ["blocked", isBlocked],
-  ["approved", (_, pr) => names(pr.labels).includes(SHIP_LABEL)],
   ["adjusting", (_, pr) => names(pr.labels).includes("changes-requested")],
+  ["approved", (_, pr) => names(pr.labels).includes(SHIP_LABEL)],
   ["toReview", (_, pr) => isReviewPr(pr)],
 ];
 
@@ -679,7 +680,7 @@ function blockedNote(pr, check) {
 //   { designs: [item], specs: { draft, stuck, ready, queued, waiting, building, inReview, landed }, prs: { toReview, approved, adjusting, blocked } }
 //   issues, prs, checks, now: as yourMove takes them; snapshot: the shift's (validated here), or null
 // Each item: { project, number, title, url, since (its updated_at), notes: [{ text, url (a GitHub link, or null) }] },
-// PR items also prFacts' review, action ("unapprove" on an approved PR) and landsAfter.
+// PR items also prFacts' review, action ("unapprove" on an approved PR), sentBack (changes-requested) and landsAfter.
 // Landed: specs closed in the last LANDED_WINDOW (closing updates a spec). A draft PR is never a PR
 // stage item, only its spec's note; a fork's PR is in no stage. Stages list what has waited longest
 // first, Landed the newest first.
@@ -1012,13 +1013,13 @@ export const actionsEnabled = (version) => Number.isInteger(version) && version 
 // lands every PR carrying `ship` (no arguments: it adds `ship` to none), resolving conflicts and
 // merge-caused red checks itself. stages: the project's pipeline prs; Land's PRs are the Approved stage's
 // plus the Blocked stage's that carry ship (action "unapprove": PR_STAGE puts Blocked first, so a ship
-// PR that conflicts or fails is there). Drafts and forks are in no stage, so out. version: shipYml's.
+// PR that conflicts or fails is there), less those sent back (changes-requested), which land skips. Drafts and forks are in no stage, so out. version: shipYml's.
 // → { label, command, prs (their numbers, in order) }, or { off: "version" } below MIN_SHIP_VERSION,
 // or { off: "no-ship" } when no such PR exists.
 export const LAND = { label: "Land", command: "/swe-factory:land" };
 export function landFor(stages, version) {
   if (!actionsEnabled(version)) return { off: "version" };
-  const items = [...(stages?.approved ?? []), ...(stages?.blocked ?? []).filter((i) => i.action === "unapprove")];
+  const items = [...(stages?.approved ?? []), ...(stages?.blocked ?? []).filter((i) => i.action === "unapprove" && !i.sentBack)];
   const prs = items.map((i) => i.number).sort((a, b) => a - b);
   return prs.length ? { ...LAND, prs } : { off: "no-ship" };
 }
