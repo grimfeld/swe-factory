@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dependsOn as waitingDependsOn } from "../../build-spec/scripts/waiting.mjs";
-import { prFacts, isOpenPr, failingCheck, ago, normaliseRepo, mergeProjects, isMissingFile, needsCheckRead, needsCommentRead, parseReview, safeUrl, openQuestions, designLink, shipYml, actionsEnabled, approveLabels, unapproveLabels, fileText, landFor, LAND, MIN_SHIP_VERSION, prAction, labelWrite, writeError, WRITE_DEFINITE, preselectEnvironment, sessionLink, singleFlight, validSnapshot, shiftState, SHIFT_DOC, nextPassMinutes, nextPassText, clearText, capInForce, shiftView } from "./board.mjs";
+import { latestByCheck } from "../../../scripts/check-runs.mjs";
+import { prFacts, isOpenPr, failingCheck, latestRuns, ago, normaliseRepo, mergeProjects, isMissingFile, needsCheckRead, needsCommentRead, parseReview, safeUrl, openQuestions, designLink, shipYml, actionsEnabled, approveLabels, unapproveLabels, fileText, landFor, LAND, MIN_SHIP_VERSION, prAction, labelWrite, writeError, WRITE_DEFINITE, preselectEnvironment, sessionLink, singleFlight, validSnapshot, shiftState, SHIFT_DOC, nextPassMinutes, nextPassText, clearText, capInForce, shiftView } from "./board.mjs";
 
 const NOW = Date.parse("2026-11-23T12:00:00Z");
 const hoursAgo = (h) => new Date(NOW - h * 3600e3).toISOString();
@@ -1855,4 +1856,21 @@ test("settleApprove: with no checkbox offered, the selection empties and a faile
   const running = { status: "running", text: "Approving 1 of 2…", errors: [] };
   assert.deepEqual(settleApprove(selected, new Set(), running), { selected, outcome: running });
   assert.deepEqual(settleApprove(selected, new Set(), null), { selected: new Set(), outcome: null });
+});
+
+// The page can't import plugin/scripts/check-runs.mjs, so board.mjs carries its own copy of the rule.
+test("latestRuns picks the same runs as the shared latestByCheck", () => {
+  const run = (id, name, started_at, app = 1) => ({ id, name, started_at, app: { id: app } });
+  const early = "2026-11-23T10:00:00Z", late = "2026-11-23T10:05:00Z";
+  const lists = {
+    "the latest start wins": [run(9, "ci", early), run(2, "ci", late)],
+    "not started yet is the latest": [run(9, "ci", late), run(2, "ci", null)],
+    "the highest id breaks a tie, as a number": [run(9, "ci", early), run(10, "ci", early)],
+    "two not started yet": [run(10, "ci", null), run(9, "ci", null)],
+    "another app or name is another check": [run(1, "ci", early), run(2, "ci", late, 9), run(3, "lint", late)],
+  };
+  const ids = (runs) => runs.map((r) => r.id).sort((a, b) => a - b);
+  for (const [why, list] of Object.entries(lists)) {
+    for (const runs of [list, [...list].reverse()]) assert.deepEqual(ids(latestRuns(runs)), ids(latestByCheck(runs, (r) => [r.name, r.app.id])), why);
+  }
 });
