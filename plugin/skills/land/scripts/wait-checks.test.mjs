@@ -46,7 +46,7 @@ test("judge: green needs every required check there and everything finished; shi
   const j = (runs, statuses = [], required = ["ci"]) => judge({ runs, statuses, required });
   assert.equal(j([run("ci"), run("dependabot", "skipped"), run("lint", "neutral")], [status("ship", "pending"), status("Vercel", "success")]).verdict, "green");
   assert.equal(j([run("ci"), run("web", null)]).verdict, "pending");
-  assert.equal(j([run("ci")], [status("Vercel", "pending")]).verdict, "pending");
+  assert.equal(j([run("ci")], [status("ci/build", "pending")]).verdict, "pending", "a status that isn't required holds it too");
   assert.deepEqual(j([run("lint")]).missing, ["ci"], "a required check that hasn't appeared isn't finished");
   assert.equal(j([run("lint")]).verdict, "pending");
   assert.equal(j([], [status("ci", "success")]).verdict, "green", "a required check may be a status");
@@ -55,9 +55,30 @@ test("judge: green needs every required check there and everything finished; shi
 
 test("judge: red names each failing check, once all have finished", () => {
   for (const c of ["failure", "cancelled", "timed_out", "action_required"]) assert.equal(judge({ runs: [run("ci", c)], statuses: [], required: ["ci"] }).verdict, "red", c);
-  const d = judge({ runs: [run("ci"), run("web", "failure")], statuses: [status("Vercel", "error")], required: ["ci"] });
-  assert.deepEqual([d.verdict, d.failing.map((c) => c.name)], ["red", ["web", "Vercel"]]);
+  const d = judge({ runs: [run("ci"), run("web", "failure")], statuses: [status("ci/build", "error")], required: ["ci"] });
+  assert.deepEqual([d.verdict, d.failing.map((c) => c.name)], ["red", ["web", "ci/build"]]);
   assert.equal(judge({ runs: [run("web", "failure"), run("ci", null)], statuses: [], required: ["ci"] }).verdict, "pending");
+});
+
+test("judge: a Vercel deployment that failed or hasn't finished doesn't block, and is named in ignored", () => {
+  const j = (statuses, runs = [run("ci")], required = ["ci"]) => judge({ runs, statuses, required });
+  for (const state of ["failure", "error", "pending"]) {
+    const d = j([status("Vercel – synesis", state), status("Vercel – synesis-site", "success")]);
+    assert.deepEqual([d.verdict, d.failing, d.unfinished], ["green", [], []], state);
+    assert.deepEqual(d.ignored.map((c) => [c.name, c.result]), [["Vercel – synesis", state === "pending" ? null : state]], "a deployment that passed isn't news");
+  }
+  assert.equal(j([status("Vercel", "failure")], [run("ci")], []).verdict, "green", "nothing required");
+  const red = j([status("Vercel", "failure")], [run("ci"), run("web", "failure")]);
+  assert.deepEqual([red.verdict, red.failing.map((c) => c.name), red.ignored.map((c) => c.name)], ["red", ["web"], ["Vercel"]]);
+});
+
+test("judge: a required Vercel deployment counts, and so does a check that only looks like one", () => {
+  const name = "Vercel – synesis";
+  const j = (state) => judge({ runs: [run("ci")], statuses: [status(name, state), status("Vercel – synesis-site", "failure")], required: ["ci", name] });
+  assert.deepEqual([j("failure").verdict, j("failure").failing.map((c) => c.name), j("failure").ignored.map((c) => c.name)], ["red", [name], ["Vercel – synesis-site"]]);
+  assert.equal(j("pending").verdict, "pending");
+  assert.equal(judge({ runs: [run("ci"), run("Vercel", "failure")], statuses: [], required: ["ci"] }).verdict, "red", "a check run is CI, whatever its name");
+  assert.equal(judge({ runs: [run("ci")], statuses: [status("Vercel e2e", "failure")], required: ["ci"] }).verdict, "red");
 });
 
 // A gh whose answers per path are a list, one per call, the last repeating. {fail: "…"} exits 1.
@@ -108,6 +129,12 @@ test("cli: red gives the failing check's link and id", () => {
   const r = cli(fakeGh(paths([B], [[run("ci", "failure", { id: 77 })]])), ["--required", "ci"]);
   assert.equal(r.json.verdict, "red");
   assert.deepEqual(r.json.failing, [{ name: "ci", kind: "check", id: 77, result: "failure", url: "https://x/ci" }]);
+});
+
+test("cli: a rate-limited Vercel deployment doesn't stop the landing, and the output names it", () => {
+  const r = cli(fakeGh(paths([B], [[run("ci")]], [[status("Vercel – synesis", "failure")]])), ["--required", "ci"]);
+  assert.equal(r.json.verdict, "green");
+  assert.deepEqual(r.json.ignored, [{ name: "Vercel – synesis", kind: "status", id: null, result: "failure", url: null }]);
 });
 
 test("cli: checks that can't be read fail the wait with gh's error, never a silent wait", () => {
@@ -243,12 +270,12 @@ test("cli --commit: each check by name, judged by the runs that count", () => {
     run("web", "cancelled"),
     run("e2e"), run("e2e", null, later),
     run("docs", "failure"), run("docs", null, later),
-  ]], [[status("ship", "pending"), status("Vercel", "success"), status("Netlify", "error")]]));
+  ]], [[status("ship", "pending"), status("Vercel", "failure"), status("Netlify", "error")]]));
   const r = commit(gh);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.json.commit, B);
   assert.deepEqual(Object.fromEntries(r.json.checks.map((c) => [c.name, c.state])),
-    { ci: "passed", test: "failed", lint: "passed", web: "failed", e2e: "unfinished", docs: "failed", Vercel: "passed", Netlify: "failed" });
+    { ci: "passed", test: "failed", lint: "passed", web: "failed", e2e: "unfinished", docs: "failed", Vercel: "failed", Netlify: "failed" }, "a Vercel deployment is listed too: it may be a required one");
   assert.equal(r.json.checks.length, 8, "one entry per name");
   assert.ok(!gh.calls().some((c) => c.some((a) => a.includes("/pulls/"))), "it reads no PR");
   for (const c of gh.calls()) assert.ok(c.includes("--jq"), `projected: ${c.join(" ")}`);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { latestByCheck } from "./check-runs.mjs";
+import { isVercelStatus, latestByCheck } from "./check-runs.mjs";
 
 const run = (id, started_at, over = {}) => ({ id, name: "ci", started_at, app: 1, ...over });
 const byName = (r) => [r.name];
@@ -34,4 +34,9 @@ test("no runs, no checks; the runs come back as they were given", () => {
   assert.deepEqual(latestByCheck(undefined, byName), []);
   const only = run(1, null);
   assert.equal(latestByCheck([only], byName)[0], only);
+});
+
+test("isVercelStatus: Vercel, or Vercel – <project>, and nothing else", () => {
+  for (const c of ["Vercel", "Vercel – synesis", "Vercel – synesis-site"]) assert.equal(isVercelStatus(c), true, c);
+  for (const c of ["Vercel e2e", "Vercel –", "vercel", "ci/Vercel", "ship", "", null, undefined]) assert.equal(isVercelStatus(c), false, String(c));
 });

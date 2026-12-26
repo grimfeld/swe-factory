@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dependsOn as waitingDependsOn } from "../../build-spec/scripts/waiting.mjs";
-import { latestByCheck } from "../../../scripts/check-runs.mjs";
+import { isVercelStatus, latestByCheck } from "../../../scripts/check-runs.mjs";
 import { prFacts, isOpenPr, failingCheck, latestRuns, ago, normaliseRepo, mergeProjects, isMissingFile, needsCheckRead, needsCommentRead, parseReview, safeUrl, openQuestions, designLink, shipYml, actionsEnabled, approveLabels, unapproveLabels, fileText, landFor, LAND, MIN_SHIP_VERSION, prAction, labelWrite, writeError, WRITE_DEFINITE, preselectEnvironment, sessionLink, singleFlight, validSnapshot, shiftState, SHIFT_DOC, nextPassMinutes, nextPassText, clearText, capInForce, shiftView } from "./board.mjs";
 
 const NOW = Date.parse("2026-11-23T12:00:00Z");
@@ -972,6 +972,14 @@ test("Unblock: a check is judged by its latest run; a failing commit status is n
   assert.deepEqual(yourMove("acme/app", [], [pr(52, [])], { 52: { check_runs: [], statuses: [{ context: "ship", state: "failure" }] } }, {}, NOW), []);
 });
 
+test("a failing or pending Vercel deployment doesn't put a PR under Unblock or keep its checks being read: land ignores it", () => {
+  const vercel = (state, more = []) => ({ check_runs: [], statuses: [{ context: "Vercel – web", state }, ...more] });
+  assert.deepEqual(yourMove("acme/app", [], [pr(56, [])], { 56: vercel("failure") }, {}, NOW), []);
+  assert.deepEqual(failingCheck(vercel("failure", [{ context: "ci/build", state: "error" }])), { name: "ci/build", cause: "error" });
+  const at = { updated_at: "2026-11-23T10:00:00Z" };
+  assert.equal(needsCheckRead({ updatedAt: at.updated_at }, vercel("pending"), at, false), false);
+});
+
 test("Unblock: a PR that conflicts with its base says so, and how; a failing check is named first when both", () => {
   const conflicting = { check_runs: [], statuses: [], mergeable_state: "dirty" };
   const [row] = yourMove("acme/app", [], [pr(53, [])], { 53: conflicting }, {}, NOW);
@@ -1858,7 +1866,13 @@ test("settleApprove: with no checkbox offered, the selection empties and a faile
   assert.deepEqual(settleApprove(selected, new Set(), null), { selected: new Set(), outcome: null });
 });
 
-// The page can't import plugin/scripts/check-runs.mjs, so board.mjs carries its own copy of the rule.
+// The page can't import plugin/scripts/check-runs.mjs, so board.mjs carries its own copy of its rules.
+test("board.mjs tells a Vercel deployment as the shared isVercelStatus does", () => {
+  for (const context of ["Vercel", "Vercel – web", "Vercel e2e", "Vercel –", "vercel", "ci/Vercel", "ci"]) {
+    assert.equal(failingCheck({ statuses: [{ context, state: "failure" }] }) === null, isVercelStatus(context), context);
+  }
+});
+
 test("latestRuns picks the same runs as the shared latestByCheck", () => {
   const run = (id, name, started_at, app = 1) => ({ id, name, started_at, app: { id: app } });
   const early = "2026-11-23T10:00:00Z", late = "2026-11-23T10:05:00Z";

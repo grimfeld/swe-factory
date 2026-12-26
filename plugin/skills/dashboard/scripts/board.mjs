@@ -78,13 +78,18 @@ export function latestRuns(runs) {
   return [...latest.values(), ...unnamed];
 }
 
+// The commit statuses that never hold a PR here: `ship`, and Vercel's deployments (`Vercel`, `Vercel – <project>`), which
+// land ignores. The page doesn't read shipping.md, so one the project requires is ignored here too; land still stops on it.
+const NOT_CI = /^(ship|Vercel( – .+)?)$/;
+const ciStatuses = (check) => (check?.statuses ?? []).filter((s) => !NOT_CI.test(s?.context ?? ""));
+
 // The first failing check, as Unblock names it: a check run (by its latest run) first, else a commit
-// status other than ship. → { name (the run's name or the status's context; null for a run with no
+// status other than those above. → { name (the run's name or the status's context; null for a run with no
 // name), cause (its conclusion or state in words: "failure", "timed out") }, or null when none fails.
 export function failingCheck(check) {
   const run = latestRuns(check?.check_runs).find((r) => FAILED_RUN.has(r?.conclusion));
   if (run) return { name: run.name ?? null, cause: run.conclusion.replace(/_/g, " ") };
-  const status = (check?.statuses ?? []).find((s) => s?.context !== "ship" && FAILED_STATUS.has(s?.state));
+  const status = ciStatuses(check).find((s) => FAILED_STATUS.has(s?.state));
   return status ? { name: typeof status.context === "string" ? status.context : null, cause: status.state } : null;
 }
 
@@ -145,10 +150,10 @@ export function isMissingFile(error) {
   return error?.code === "tool_error" && MISSING_FILE.test(String(error?.message ?? ""));
 }
 
-// A check run not yet completed, or a commit status other than `ship` still pending.
+// A check run not yet completed, or a commit status that can hold a PR (ciStatuses) still pending.
 const stillRunning = (c) => !!c && (
   latestRuns(c.check_runs).some((r) => r?.status && r.status !== "completed") ||
-  (c.statuses ?? []).some((s) => s?.context !== "ship" && s?.state === "pending"));
+  ciStatuses(c).some((s) => s?.state === "pending"));
 
 // Whether a ready PR's checks are read now. prevRead is { updatedAt, pending } from the last read
 // (undefined if none), check what it returned ({ check_runs, statuses } or { unknown: true }).
