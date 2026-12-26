@@ -15,7 +15,7 @@
 //                    showed the head, at the earliest, whatever has finished: CI may not have registered yet, and
 //                    ship.yml's own jobs show within seconds. "pending" when time runs out before that.
 //     --mine         a head that isn't someone else's push: the one the PR started from, or an earlier push of land's.
-//     Prints {pr, head, verdict, failing, unfinished, missing}, a check being {name, kind, id, result, url}:
+//     Prints {pr, head, verdict, failing, unfinished, missing, ignored}, a check being {name, kind, id, result, url}:
 //       "green":          every required check is there and every check finished and passed;
 //       "red":            all finished, and `failing` didn't pass;
 //       "pending":        out of time: `unfinished`, and the required checks that never appeared, `missing`. Both are
@@ -23,10 +23,13 @@
 //       "branch-changed": the PR's head is neither <sha> nor one of --mine: someone else pushed.
 //     A check is its latest run in each check suite: a failure counts even when a run of the same name passes later in
 //     another suite. A `cancelled` run doesn't count once a newer run of the same name and app exists.
+//     A Vercel deployment's status (`Vercel`, `Vercel – <project>`) counts only when --required names it. One that doesn't
+//     count and failed or hasn't finished is in `ignored`, whatever the verdict.
 //     The `ship` status never counts: `gate` may still be catching up with the push.
 //     When the last reads fail as time runs out, fewer than 5 in a row, it prints the last good read's "pending".
 //   --repo <owner/repo> --commit <sha>
-//     Doesn't wait: how that commit's checks stand now, by the same rules. Prints {commit, checks: [{name, state}]}, one
+//     Doesn't wait: how that commit's checks stand now, by the same rules, except that every Vercel deployment is listed: which
+//     ones are required isn't known here. Prints {commit, checks: [{name, state}]}, one
 //     entry per name: "failed" (a run that counts finished without passing), else "unfinished" (one hasn't finished),
 //     else "passed". A name that isn't there has no result.
 //   Both exit 1, printing `wait-checks: <why>`, on bad arguments or when GitHub can't be read.
@@ -34,7 +37,7 @@
 
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { latestByCheck, MAX_ERRORS, NONE_GRACE_MS, PASSING, pollSeconds, sleep } from "../../../scripts/check-runs.mjs";
+import { isVercelStatus, latestByCheck, MAX_ERRORS, NONE_GRACE_MS, PASSING, pollSeconds, sleep } from "../../../scripts/check-runs.mjs";
 
 const SAFE_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
@@ -58,12 +61,15 @@ const failed = (c) => c.result !== null && !PASSING.has(c.result);
 
 // The commit's verdict.
 export function judge({ runs, statuses, required }) {
-  const checks = checksOf({ runs, statuses });
+  const all = checksOf({ runs, statuses });
+  const counts = (c) => c.kind !== "status" || !isVercelStatus(c.name) || required.includes(c.name);
+  const checks = all.filter(counts);
+  const ignored = all.filter((c) => !counts(c) && (c.result === null || failed(c)));
   const missing = required.filter((n) => !checks.some((c) => c.name === n));
   const unfinished = checks.filter((c) => c.result === null);
   const failing = checks.filter(failed);
   const verdict = missing.length || unfinished.length ? "pending" : failing.length ? "red" : "green";
-  return { verdict, failing, unfinished, missing };
+  return { verdict, failing, unfinished, missing, ignored };
 }
 
 function gh(args) {
@@ -83,7 +89,7 @@ function readCommit(repo, sha) {
 // judge, so no check is named.
 function read({ repo, pr, head, required, mine }) {
   const prHead = JSON.parse(gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", "{sha: .head.sha}"])).sha;
-  if (prHead !== head) return { verdict: mine.includes(prHead) ? "pending" : "branch-changed", failing: [], unfinished: [], missing: [], shown: false };
+  if (prHead !== head) return { verdict: mine.includes(prHead) ? "pending" : "branch-changed", failing: [], unfinished: [], missing: [], ignored: [], shown: false };
   return { ...judge({ ...readCommit(repo, head), required }), shown: true };
 }
 

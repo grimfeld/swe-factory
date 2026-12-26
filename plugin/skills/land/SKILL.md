@@ -136,7 +136,11 @@ node ${CLAUDE_PLUGIN_ROOT}/skills/land/scripts/wait-checks.mjs --repo <owner>/<r
 - **`--mine`:** when you pushed to this branch in this run, the head you started from and each earlier SHA you pushed.
 - **In the background:** run it with `run_in_background` and a 35-minute timeout, since it waits up to 30 minutes and a foreground call ends at 10. End your turn: its exit wakes you. Don't poll its output.
 
-It also waits for every other check on `<sha>`, and never for `ship`: `gate` may still be catching up with your push. It prints a `verdict`:
+It also waits for every other check on `<sha>`, with two exceptions:
+- **`ship`,** never: `gate` may still be catching up with your push.
+- **A Vercel deployment's status** (`Vercel` or `Vercel – <project>`) that isn't one of `--required`: it can fail for reasons that aren't the code's, such as Vercel's daily limit. One that failed or hasn't finished is listed in `ignored`. It never stops a PR and is never yours to fix; name it in the report (step 5).
+
+It prints a `verdict`:
 - **`green`:** merge (4.5). `skipped` and `neutral` pass: `ship.yml`'s `dependabot` job is `skipped` on most PRs.
 - **`red`:** the checks in `failing` didn't pass. Fix the ones your merge broke (4.4.1), or stop the PR as below.
 - **`pending`:** out of time. Stop the PR as below, naming the checks in `unfinished` and `missing` (required, never appeared). When both are empty, GitHub didn't show `<sha>` as the PR's head in time to check it: use the template for that below, which names no check.
@@ -144,7 +148,7 @@ It also waits for every other check on `<sha>`, and never for `ship`: `gate` may
 
 **Without `gh`:** the script can't run. Read the PR through the GitHub MCP tools every 30 seconds, for at most 30 minutes, and reach the same verdicts yourself. Each read is `pull_request_read` `get` for the PR's head, then `get_check_runs` (every page) and `get_status`, which both report on that head:
 - **The head isn't `<sha>`:** the head you started from, or an earlier SHA you pushed in this run, is GitHub lagging: ignore its checks and read again. Any other head is `branch-changed`.
-- **What counts:** every check run and status except `ship`. The output doesn't say which suite a run belongs to, so a failure counts even when a run of the same name passed later. Drop a run only when it is `cancelled` and a newer run of the same name exists.
+- **What counts:** every check run and status except `ship` and the Vercel deployment statuses above that aren't required. The output doesn't say which suite a run belongs to, so a failure counts even when a run of the same name passed later. Drop a run only when it is `cancelled` and a newer run of the same name exists.
 - **The wait ends** when the head is `<sha>`, every required check exists on it, and every check that counts has finished: `green` if all passed, else `red`. When `docs/agents/shipping.md` requires no check, it is `green` no sooner than 2 minutes after the first read that showed `<sha>` as the head, whatever has finished: `ship.yml`'s own jobs show within seconds, before other CI may have started. `red` doesn't wait.
 - **30 minutes pass first:** `pending`. A required check that never appeared on `<sha>` is `missing`. If the head never became `<sha>`, or did too late for those 2 minutes to pass, you have no check to name: `unfinished` and `missing` are both empty.
 - **5 reads in a row fail:** you couldn't read the checks (next).
@@ -178,7 +182,7 @@ Name every check that failed or didn't finish.
 
 Without `gh`, don't fix: stop the PR as 4.4 says for a failed check. The GitHub MCP tools can't keep PR text out of a step that writes code.
 
-A failed check is yours to fix only when all of these hold:
+A failed check (one in `failing`, never one in `ignored`) is yours to fix only when all of these hold:
 - you pushed a merge in this run (4.2 or 4.3);
 - its conclusion is `failure` (a status: `failure`);
 - it **passed** (below) on `origin/<default>`'s tip;
@@ -296,7 +300,7 @@ Done when every PR in the batch is merged, stopped, skipped or waiting. Remove y
 
 One line per PR, each linked, in landing order:
 
-- **Merged:** `merged #12 <url>`, and for a child `(after #11)`. Name the issues you closed yourself after it, `(closed #40, #41)`, and any you couldn't, `(couldn't close #42: <error>)`; issues GitHub closed aren't listed. Mark one whose conflict you resolved, `(resolved conflicts in <files>)`, and one whose check you fixed, `(fixed <check>)`.
+- **Merged:** `merged #12 <url>`, and for a child `(after #11)`. Name the issues you closed yourself after it, `(closed #40, #41)`, and any you couldn't, `(couldn't close #42: <error>)`; issues GitHub closed aren't listed. Mark one whose conflict you resolved, `(resolved conflicts in <files>)`, one whose check you fixed, `(fixed <check>)`, and one with an `ignored` deployment, `(ignored <check>: failed)` or `(ignored <check>: didn't finish)`.
 - **Started:** one line for the waiting specs `promote` moved to `spec:ready`, `started #51, #52`, or its error.
 - **Stopped:** `stopped #13 <url>: couldn't tell what ship approved: <why>` / `the sides contradict in <files>: <decision to make>` / `conflict in <files>: local checks fail after resolving` / `check <name> failed` / `check <name> still fails after <n> fixes` / `check <name> didn't finish in 30 minutes` / `couldn't read its checks: <error>` / `GitHub didn't show <short sha> as its head in time to check it` / `GitHub refused: <error>` / `push rejected` / `base is <branch>, not <default>` / `couldn't retarget it`.
 - **Refused after approval:** `refused #15 <url>: pushed after approval (<short shas>)` or `force-pushed after approval`; `ship` removed.
