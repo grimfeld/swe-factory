@@ -215,7 +215,7 @@ function prSection(p, { polish = true } = {}) {
 // The digest: a header, then one section per PR, newest first, at most DIGEST_MAX characters. Over that, the
 // "Polish" findings go first, then the oldest PRs, and the header says what was left out.
 // repos: the repos read; notRead: [{repo, reason}] for the ones that couldn't be.
-export const DIGEST_MAX = 160_000;
+export const DIGEST_MAX = 200_000;
 const date = (t) => String(t).slice(0, 10);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const oneLineReason = (r) => String(r ?? "").replace(/\s+/g, " ").trim().slice(0, 200);

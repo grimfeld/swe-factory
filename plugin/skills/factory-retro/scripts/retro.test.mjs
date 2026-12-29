@@ -254,28 +254,28 @@ const polish = (i, size) => review("**Approve.** ok", "", "<details><summary>Wor
 const bigPrs = (noteSize, polishSize) => Array.from({ length: 20 }, (_, i) =>
   pr("acme/a", 100 + i, { title: `Change ${i}`, merged: day(28 - i), body: `${notes(`note-${i} ${"n".repeat(noteSize)}`)}\n${polish(i, polishSize)}` }));
 
-test("collect: over 160,000 characters, Polish findings go first, and the digest says so; the full text keeps them", () => {
-  const out = collect(fakeGh(repoMap("acme/a", bigPrs(200, 9000))), "acme/a");
+test("collect: over 200,000 characters, Polish findings go first, and the digest says so; the full text keeps them", () => {
+  const out = collect(fakeGh(repoMap("acme/a", bigPrs(200, 11000))), "acme/a");
   assert.equal(out.status, 0, out.stderr);
-  assert.ok(out.stdout.length <= 160_000, String(out.stdout.length));
+  assert.ok(out.stdout.length <= 200_000, String(out.stdout.length));
   assert.equal(sections(out.stdout).length, 20);
   assert.doesNotMatch(out.stdout, /polish-\d/);
   assert.match(out.stdout, /keep me 19/);
-  assert.match(out.stdout, /^Left out to stay under 160,000 characters: 20 Polish findings\.$/m);
+  assert.match(out.stdout, /^Left out to stay under 200,000 characters: 20 Polish findings\.$/m);
   const full = JSON.parse(readFileSync(join(fullDir(out.stdout), "full.json"), "utf8"));
   assert.equal(full.prs.length, 20);
-  assert.match(full.prs[0].recorded.worthFixingLater[1], /^\*\*Polish:\*\* polish-0 p{9000}$/);
+  assert.match(full.prs[0].recorded.worthFixingLater[1], /^\*\*Polish:\*\* polish-0 p{11000}$/);
 });
 
 test("collect: still over, the oldest PRs go next, named in the digest", () => {
   const out = collect(fakeGh(repoMap("acme/a", bigPrs(12000, 100))), "acme/a");
   assert.equal(out.status, 0, out.stderr);
-  assert.ok(out.stdout.length <= 160_000, String(out.stdout.length));
+  assert.ok(out.stdout.length <= 200_000, String(out.stdout.length));
   const kept = sections(out.stdout);
   assert.ok(kept.length >= 12 && kept.length < 20, kept.join(" "));
   assert.equal(kept[0], "acme/a#100");
   const dropped = Array.from({ length: 20 - kept.length }, (_, i) => `acme/a#${100 + kept.length + i}`);
-  assert.match(out.stdout, new RegExp(`^Left out to stay under 160,000 characters: 20 Polish findings; the ${dropped.length} oldest PRs: ${dropped.join(", ")}\\.$`, "m"));
+  assert.match(out.stdout, new RegExp(`^Left out to stay under 200,000 characters: 20 Polish findings; the ${dropped.length} oldest PRs: ${dropped.join(", ")}\\.$`, "m"));
 });
 
 test("collect: the full text is saved untrimmed in the run's own folder under the temporary folder, routine lines kept", () => {
