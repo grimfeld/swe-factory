@@ -21,7 +21,8 @@
 //   tally <owner/repo>#<n>
 //     Prints the tally in that issue's body (retro-lib.mjs says its shape), found by number; comments never read.
 //
-//   count --full <full.json> --repo <owner/repo> --block <block> --phrase <text>...
+//   count --full <full.json> --repo <owner/repo> --block <block> [--phrases <file>] [--phrase <text>]...
+//     --phrases names a JSON array of strings: the way for text taken from a PR, which never goes on a command line.
 //     Counts the repo's PRs in collect's full text whose block holds any phrase (plain text, ignoring case):
 //     {"repo", "block", "phrases", "matched", "of", "from", "to", "prs": [numbers]}.
 //
@@ -31,7 +32,14 @@
 //
 //   record <owner/repo>#<n> --input <file> [--now <ISO time>]
 //     Writes one run's tally changes (verdicts, accepted fixes, declined proposals, removals, lastStartedAt) in one
-//     edit of the issue. Only after the owner's answer.
+//     edit of the issue. Only after the owner's answer. The input file holds these keys and no other:
+//     {"startedAt": <ISO>,                       when this retro started; a run already recorded is refused
+//      "full": <path of full.json>,              needed with "fixes"
+//      "compare": {"fixes": [{"id", "verdict"}]}, compare's output, or left out
+//      "fixes": [{"repo", "cause", "problem", "phrases": [...], "block", "pr": {"repo", "number"}}],
+//      "declined": [{"repo", "cause"}],
+//      "remove": [<ids of fixes in the tally>]}
+//     Each fix's "before" is counted in the full text; a PR whose block couldn't be read is left out of it.
 //
 //   guard --to <owner/repo> --tally <owner/repo>#<n> [--file <path>]...
 //     Exit 0 when the text (the files, else stdin) may go to that repo; 2, naming them, when the repo is public and
@@ -48,7 +56,7 @@ import { fileURLToPath } from "node:url";
 import { addUsage, columns, findTranscripts, loadPrices, readTranscripts } from "../../build-spec/scripts/token-usage.mjs";
 import { normaliseRepo } from "../../dashboard/scripts/board.mjs";
 import {
-  TALLY_TITLE, WINDOW_DAYS, WINDOW_PRS, applyRun, countMatches, privateNamesIn, emptyTally, verdictLine, verdictOf, failedCi, isFactoryPr, parseTally, readBody, records, renderDigest, renderTally, searchOf, selectWindow, specOf,
+  BODY_BLOCKS, TALLY_TITLE, WINDOW_DAYS, WINDOW_PRS, applyRun, countMatches, privateNamesIn, emptyTally, verdictLine, verdictOf, failedCi, isFactoryPr, parseTally, readBody, records, renderDigest, renderTally, searchOf, selectWindow, specOf, unreadFor,
 } from "./retro-lib.mjs";
 
 // One REST read: gh api <path> --jq <filter>. → the output's lines, or throws with gh's error.
@@ -72,8 +80,8 @@ function ghWrite(method, path, payload, jq) {
 const PR_FIELDS = "{number, title, body, created_at, closed_at, merged_at, updated_at, head_ref: .head.ref, head_sha: .head.sha, head_repo: .head.repo.full_name}";
 
 // A repo's closed factory PRs, most recently updated first, a page at a time: pages stop once one ends before cutoff
-// and the repo has given minMerged merged ones (no older PR can be merged after cutoff then: a PR is updated when it
-// closes), or after MAX_PAGES. collect's cutoff is the window's 14 days and minMerged WINDOW_PRS; compare's is the
+// and the repo has given minMerged PRs merged since that page's last update (no unread PR was merged later than
+// that: a PR is updated when it closes), or after MAX_PAGES. collect's cutoff is the window's 14 days and minMerged WINDOW_PRS; compare's is the
 // fix's merge, with no minimum.
 const MAX_PAGES = 10;
 function closedFactoryPrs(repo, cutoff, minMerged = 0) {
@@ -82,7 +90,8 @@ function closedFactoryPrs(repo, cutoff, minMerged = 0) {
     const rows = ghJson(`repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`, `.[] | ${PR_FIELDS}`);
     if (!rows.length) break;
     out.push(...rows.filter((p) => isFactoryPr(p, repo)).map((p) => ({ repo, ...p })));
-    if (Date.parse(rows.at(-1).updated_at) < cutoff && out.filter((p) => p.merged_at).length >= minMerged) break;
+    const last = Date.parse(rows.at(-1).updated_at);
+    if (last < cutoff && out.filter((p) => p.merged_at && Date.parse(p.merged_at) >= last).length >= minMerged) break;
   }
   return out;
 }
@@ -250,13 +259,20 @@ function flags(argv, { single = [], repeat = [], usage }) {
   return { ...out, rest };
 }
 
-// count --full <full.json> --repo <owner/repo> --block <block> --phrase <text>...
+// A --phrases file's JSON array of strings, or throws.
+function phraseFile(file) {
+  const list = JSON.parse(readFileSync(file, "utf8"));
+  if (!Array.isArray(list) || list.some((p) => typeof p !== "string")) throw new Error(`${file} must hold a JSON array of strings`);
+  return list;
+}
+
+// count --full <full.json> --repo <owner/repo> --block <block> [--phrases <file>] [--phrase <text>]...
 function count(argv) {
-  const usage = "usage: retro.mjs count --full <full.json> --repo <owner/repo> --block <block> --phrase <text>...";
-  const f = flags(argv, { single: ["full", "repo", "block"], repeat: ["phrase"], usage });
+  const usage = "usage: retro.mjs count --full <full.json> --repo <owner/repo> --block <block> [--phrases <file>] [--phrase <text>]...";
+  const f = flags(argv, { single: ["full", "repo", "block", "phrases"], repeat: ["phrase"], usage });
   const repo = normaliseRepo(f.repo ?? "");
   if (!repo || f.rest.length) throw new Error(usage);
-  const phrases = searchOf(f.block, f.phrase);
+  const phrases = searchOf(f.block, [...(f.phrases === undefined ? [] : phraseFile(f.phrases)), ...f.phrase]);
   return { repo, block: f.block, phrases, ...countMatches(readFull(f.full), repo, f.block, phrases) };
 }
 
@@ -267,13 +283,16 @@ function timeOf(v, name) {
   return t;
 }
 
-// The recorded text compare matches a PR on: what collect saved of it, else read now, as collect reads it (the
-// description alone when the block is one of its blocks, its records and CI too otherwise).
-const BODY_BLOCKS = new Set(["notes", "decisions", "handsOn", "cost", "stuck", "fixBeforeMerge", "worthFixingLater"]);
+// The recorded text compare matches a PR on: what collect saved of it or an earlier fix read, else read now, as
+// collect reads it (the description alone when the block is one of its blocks, its records and CI too otherwise).
 function recordedOf(p, block, saved) {
-  const s = saved.get(`${p.repo.toLowerCase()}#${p.number}`);
+  const key = `${p.repo.toLowerCase()}#${p.number}`;
+  const s = saved.get(key);
   if (s) return s.recorded;
-  return BODY_BLOCKS.has(block) ? readBody(p.body) : readPr(p);
+  if (BODY_BLOCKS.includes(block)) return readBody(p.body);
+  const recorded = readPr(p);
+  saved.set(key, { recorded });
+  return recorded;
 }
 
 // compare <owner/repo>#<n> [--full <full.json>] [--now <ISO>]: every accepted fix in the tally, with its verdict.
@@ -285,7 +304,7 @@ function compare(argv) {
   const now = f.now === undefined ? Date.now() : timeOf(f.now, "now");
   const { tally } = readTally(issueRef(f.rest[0]));
   const saved = new Map((f.full ? readFull(f.full) : []).map((p) => [`${String(p.repo).toLowerCase()}#${p.number}`, p]));
-  const lists = new Map(); // repo → its closed factory PRs, read once, from the earliest merge any fix needs
+  const lists = new Map(); // repo → its closed factory PRs since a merge; read again for a fix that merged earlier
   const fixes = tally.fixes.map((fix) => {
     const head = { id: fix.id, repo: fix.repo, cause: fix.cause, problem: fix.problem, pr: `${fix.pr?.repo}#${fix.pr?.number}`, before: fix.before };
     const verdict = (v) => ({ ...head, after: v.after ?? null, verdict: v.verdict, line: verdictLine(fix, v) });
@@ -298,6 +317,8 @@ function compare(argv) {
       if (!lists.has(key) || lists.get(key).since > since) lists.set(key, { since, prs: closedFactoryPrs(fix.repo, since) });
       const after = lists.get(key).prs.filter((p) => p.merged_at && Date.parse(p.merged_at) > since && Date.parse(p.merged_at) <= now)
         .map((p) => ({ ...p, recorded: recordedOf(p, fix.block, saved) }));
+      const lost = after.find((p) => unreadFor(p.recorded, fix.block));
+      if (lost) return verdict({ verdict: "not read", why: `${lost.repo}#${lost.number} ${unreadFor(lost.recorded, fix.block)}` });
       const c = countMatches(after, fix.repo, fix.block, phrases);
       const a = { matched: c.matched, of: c.of, prs: c.prs };
       return verdict({ verdict: verdictOf(fix.before, a), after: a });
@@ -308,10 +329,24 @@ function compare(argv) {
   return { fixes };
 }
 
+// The shape of record's input (the header says it); the entries of fixes and declined are applyRun's to check.
+const INPUT_KEYS = ["startedAt", "compare", "full", "fixes", "declined", "remove"];
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+function checkInput(input) {
+  if (!isObject(input)) throw new Error("the input must be a JSON object");
+  const unknown = Object.keys(input).filter((k) => !INPUT_KEYS.includes(k));
+  if (unknown.length) throw new Error(`unknown input keys: ${unknown.join(", ")}`);
+  for (const k of ["fixes", "declined"]) {
+    if (input[k] !== undefined && !(Array.isArray(input[k]) && input[k].every(isObject))) throw new Error(`${k} must be a list of objects`);
+  }
+  if (input.compare !== undefined && !(Array.isArray(input.compare?.fixes) && input.compare.fixes.every((f) => Number.isInteger(f?.id)))) {
+    throw new Error('compare must be compare\'s output, {"fixes": [...]} with integer ids, or left out');
+  }
+  if (input.remove !== undefined && !(Array.isArray(input.remove) && input.remove.every(Number.isInteger))) throw new Error("remove must be a list of fix ids");
+}
+
 // record <owner/repo>#<n> --input <file> [--now <ISO>]: writes one run's changes to the tally, in one edit of its issue,
-// only after the owner answers. The input file: {"startedAt": ISO, "compare": <compare's output>, "full": <full.json>,
-// "fixes": [{repo, cause, problem, phrases, block, pr: {repo, number}}], "declined": [{repo, cause}], "remove": [ids]};
-// each fix's "before" is counted here, in the full text.
+// only after the owner answers.
 function record(argv) {
   const usage = "usage: retro.mjs record <owner/repo>#<n> --input <file> [--now <ISO time>]";
   const f = flags(argv, { single: ["input", "now"], usage });
@@ -319,14 +354,18 @@ function record(argv) {
   const now = f.now === undefined ? Date.now() : timeOf(f.now, "now");
   const ref = issueRef(f.rest[0]);
   const input = JSON.parse(readFileSync(f.input, "utf8"));
+  checkInput(input);
   const fixes = input.fixes ?? [];
   const prs = fixes.length ? readFull(input.full) : [];
   const counted = fixes.map((fix, i) => {
-    const c = countMatches(prs, String(fix.repo), fix.block, searchOf(fix.block, fix.phrases));
-    if (!c.of) throw new Error(`fixes[${i}]: no PR of ${fix.repo} in ${input.full} to count "before" in`);
+    const phrases = searchOf(fix.block, fix.phrases);
+    const c = countMatches(prs.filter((p) => !unreadFor(p.recorded, fix.block)), String(fix.repo), fix.block, phrases);
+    if (!c.of) throw new Error(`fixes[${i}]: no PR of ${fix.repo} in ${input.full} with its ${fix.block} read to count "before" in`);
     return { ...fix, before: { matched: c.matched, of: c.of, from: c.from, to: c.to } };
   });
   const { body, tally } = readTally(ref);
+  const absent = (input.remove ?? []).filter((id) => !tally.fixes.some((x) => x.id === id));
+  if (absent.length) throw new Error(`remove: no fix ${absent.join(", ")} in the tally`);
   const run = applyRun(tally, { startedAt: input.startedAt, verdicts: input.compare?.fixes ?? [], fixes: counted, declined: input.declined ?? [], remove: input.remove ?? [] }, now);
   writeTally(ref, run.tally, body);
   return { issue: `${ref.repo}#${ref.number}`, added: run.added, dropped: run.dropped, declinedAdded: run.declinedAdded, declinedDropped: run.declinedDropped,

@@ -641,6 +641,119 @@ test("guard: a repo whose visibility can't be read is an error, never a pass", (
   assert.match(out.stderr, /^retro: can't (read|tell whether) acme\/vault/i);
 });
 
+// ---- reads that fail, paging, and the guard's harder spellings
+
+test("collect: a repo's name in another case is still the same repo, not a fork", () => {
+  const out = collect(fakeGh(repoMap("acme/a", [pr("acme/a", 1, { body: notes("n"), fork: "Acme/A" })])), "acme/a");
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(sections(out.stdout), ["acme/a#1"]);
+});
+
+test("collect: old PRs updated recently don't push newer merges on the next page out of the window", () => {
+  // Page 1: 19 PRs merged in November but updated on 28 Dec, and one merged then too, last updated 10 Dec, before the
+  // cutoff. Page 2: a PR merged later than all of them.
+  const old = Array.from({ length: 19 }, (_, i) => ({ ...pr("acme/a", 100 + i, { body: notes("old"), merged: "2026-11-02T10:00:00Z" }), updated_at: day(28) }));
+  old.push({ ...pr("acme/a", 119, { body: notes("old"), merged: "2026-11-01T10:00:00Z" }), updated_at: day(10) });
+  const newer = pr("acme/a", 200, { body: notes("newer"), merged: "2026-11-30T10:00:00Z" });
+  const map = { ...repoMap("acme/a", [...old, newer]), [listPath("acme/a")]: old, [listPath("acme/a", 2)]: [newer], [listPath("acme/a", 3)]: [] };
+  const out = collect(fakeGh(map), "acme/a");
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(sections(out.stdout)[0], "acme/a#200");
+});
+
+const recordsTally = (over = {}) => emptyT({ fixes: [{ ...FIX, block: "records", phrases: ["stale lock"], ...over }] });
+
+test("compare: a counted PR whose comments or CI can't be read makes the fix not read, never seen less often", () => {
+  for (const [block, path] of [["records", commentsPath("acme/a", 203)], ["ci", runsPath("acme/a", "spec/303-x")]]) {
+    const map = compareMap({ matched: 0, of: 10 });
+    map[issuePath("acme/home", 7)] = tallyIssue(recordsTally({ block }));
+    map[path] = { fail: "gh: API rate limit exceeded" };
+    const out = compare(fakeGh(map));
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(verdicts(out).map((v) => v[0]), ["not read"], block);
+    assert.match(verdicts(out)[0][1], /: not read \(acme\/a#203 .*rate limit/, block);
+  }
+});
+
+test("compare: a PR collect saved with that block unread is not read too; another block's failed read doesn't matter", () => {
+  const unread = ["PR comments: gh: rate limit"];
+  const file = fullJson([{ repo: "acme/a", number: 201, merged_at: day(16, 9), recorded: { unread } }]);
+  const map = compareMap({ matched: 1, of: 10 });
+  const notesFix = compare(fakeGh(map), "--full", file);
+  assert.deepEqual(verdicts(notesFix).map((v) => v[0]), ["seen less often"]);
+  map[issuePath("acme/home", 7)] = tallyIssue(recordsTally());
+  assert.deepEqual(verdicts(compare(fakeGh(map), "--full", file)).map((v) => v[0]), ["not read"]);
+});
+
+test("compare: two fixes read a PR's comments and CI once", () => {
+  const map = compareMap({ matched: 0, of: 10 });
+  const fix = { ...FIX, block: "records", phrases: ["stale lock"] };
+  map[issuePath("acme/home", 7)] = tallyIssue(emptyT({ fixes: [{ ...fix, id: 1 }, { ...fix, id: 2, block: "ci" }] }));
+  const gh = fakeGh(map);
+  const out = compare(gh);
+  assert.equal(out.status, 0, out.stderr);
+  for (const path of [commentsPath("acme/a", 200), commentsPath("acme/a", 300), runsPath("acme/a", "spec/300-x")]) {
+    assert.equal(gh.calls().filter((c) => c.path === path).length, 1, path);
+  }
+});
+
+test("record: a PR whose block couldn't be read is left out of the before count; none readable is refused", () => {
+  const full = fullJson([
+    { repo: "acme/a", number: 1, merged_at: day(10), recorded: { records: ["PR land 2026-12-10: stale lock"] } },
+    { repo: "acme/a", number: 2, merged_at: day(12), recorded: { unread: ["spec #3 comments: gh: rate limit"] } },
+  ]);
+  const fix = { ...newFix, block: "records", phrases: ["stale lock"] };
+  const r = recordRun(emptyT(), { startedAt: STARTED, full, fixes: [fix] });
+  assert.equal(r.out.status, 0, r.out.stderr);
+  assert.deepEqual(tallyOf(r.body).fixes[0].before, { matched: 1, of: 1, from: "2026-12-10", to: "2026-12-10" });
+  const none = fullJson([{ repo: "acme/a", number: 2, merged_at: day(12), recorded: { unread: ["CI runs: gh: rate limit"] } }]);
+  const refused = recordRun(emptyT(), { startedAt: STARTED, full: none, fixes: [{ ...newFix, block: "ci" }] });
+  assert.equal(refused.out.status, 1);
+  assert.deepEqual(refused.writes, []);
+});
+
+test("record: misshapen input is refused and nothing is written", () => {
+  for (const input of [
+    { startedAt: STARTED, compared: { fixes: [] } },
+    { startedAt: STARTED, compare: [] },
+    { startedAt: STARTED, compare: { verdicts: [] } },
+    { startedAt: STARTED, compare: { fixes: [{ id: "1", verdict: "seen less often" }] } },
+    { startedAt: STARTED, remove: ["1"] },
+    { startedAt: STARTED, remove: 1 },
+    { startedAt: STARTED, remove: [99] },
+    { startedAt: STARTED, fixes: {} },
+    { startedAt: STARTED, declined: {} },
+    [],
+  ]) {
+    const r = recordRun(emptyT({ fixes: [{ ...FIX, id: 1 }] }), input);
+    assert.equal(r.out.status, 1, JSON.stringify(input));
+    assert.match(r.out.stderr, /^retro: /);
+    assert.deepEqual(r.writes, []);
+  }
+});
+
+test("record: a run already recorded is refused, so a retry adds nothing twice", () => {
+  const r = recordRun(emptyT({ lastStartedAt: STARTED }), { startedAt: STARTED, declined: [{ repo: "acme/a", cause: "c" }] });
+  assert.equal(r.out.status, 1);
+  assert.match(r.out.stderr, /^retro: .*already recorded/);
+  assert.deepEqual(r.writes, []);
+});
+
+test("count: phrases from a file, taken as they are; a file that isn't an array of strings is refused", () => {
+  const file = fullJson([{ repo: "acme/a", number: 1, merged_at: day(10), recorded: { notes: ["ran $(touch x) `y`"] } }]);
+  const dir = mkdtempSync(join(tmpdir(), "retro-phrases-"));
+  const phrases = join(dir, "p.json");
+  writeFileSync(phrases, JSON.stringify(["$(touch x) `y`"]));
+  const argv = ["count", "--full", file, "--repo", "acme/a", "--block", "notes", "--phrases", phrases];
+  const out = run(fakeGh({}), ...argv);
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(JSON.parse(out.stdout).matched, 1);
+  for (const bad of ['"one"', "[1]", "[]"]) {
+    writeFileSync(phrases, bad);
+    assert.equal(run(fakeGh({}), ...argv).status, 1, bad);
+  }
+});
+
 test("guard: a clone URL, a wiki's name or an encoded name of a private repo is refused", () => {
   for (const text of ["git clone https://github.com/acme/vault.git", "see acme/vault.wiki", "path=acme%2Fvault", "100% sure: acme%2Fvault", "open vault.git"]) {
     assert.equal(guardRun(text).out.status, 2, text);

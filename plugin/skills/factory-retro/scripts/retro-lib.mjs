@@ -300,7 +300,14 @@ export function renderTally(tally, body = null) {
 
 // ---- Search phrases: plain text, matched ignoring case, never as regular expressions, against the full recorded text
 // collect saves (full.json's prs[].recorded), one block of it.
-export const RECORDED_BLOCKS = ["notes", "decisions", "handsOn", "cost", "stuck", "fixBeforeMerge", "worthFixingLater", "records", "ci"];
+// BODY_BLOCKS are the ones read from the description alone (readBody); the others take more reads.
+export const BODY_BLOCKS = ["notes", "decisions", "handsOn", "cost", "stuck", "fixBeforeMerge", "worthFixingLater"];
+export const RECORDED_BLOCKS = [...BODY_BLOCKS, "records", "ci"];
+
+// Why a PR's recorded block couldn't be read, or null: the failed read retro.mjs named under "unread" that the
+// block is made of. Such a PR says nothing about the problem, either way.
+const READ_FOR = { records: /^(PR|spec #\d+) comments: /, ci: /^CI runs: / };
+export const unreadFor = (recorded, block) => (recorded?.unread ?? []).find((u) => READ_FOR[block]?.test(u)) ?? null;
 
 // Checks a fix's search: a block of RECORDED_BLOCKS and at least one non-blank phrase; → the phrases, or throws.
 export function searchOf(block, phrases) {
@@ -346,7 +353,7 @@ export const TALLY_MAX = 20;
 export const DECLINED_DAYS = 60;
 export const HELPED_RUNS = 2;
 
-const text = (v, what) => {
+const requireText = (v, what) => {
   if (typeof v !== "string" || !v.trim()) throw new Error(`${what} must be a non-empty string`);
   return v;
 };
@@ -363,6 +370,7 @@ const repoName = (v, what) => {
 // list cut to its newest TALLY_MAX.
 export function applyRun(tally, { startedAt, verdicts = [], fixes = [], declined = [], remove = [] }, now) {
   if (Number.isNaN(Date.parse(startedAt ?? ""))) throw new Error("startedAt must be an ISO time: when this retro started");
+  if (tally.lastStartedAt === startedAt) throw new Error(`the run started at ${startedAt} is already recorded`);
   const today = date(new Date(now).toISOString());
   const byId = new Map(verdicts.map((v) => [v.id, v.verdict]));
   const dropped = [];
@@ -378,11 +386,11 @@ export function applyRun(tally, { startedAt, verdicts = [], fixes = [], declined
     const what = `fixes[${i}]`;
     const pr = f.pr ?? {};
     if (!Number.isInteger(pr.number) || pr.number <= 0) throw new Error(`${what}.pr.number must be a PR number`);
-    return { id: ++next, repo: repoName(f.repo, `${what}.repo`), cause: text(f.cause, `${what}.cause`), problem: text(f.problem, `${what}.problem`),
+    return { id: ++next, repo: repoName(f.repo, `${what}.repo`), cause: requireText(f.cause, `${what}.cause`), problem: requireText(f.problem, `${what}.problem`),
       phrases: searchOf(f.block, f.phrases), block: f.block, pr: { repo: repoName(pr.repo, `${what}.pr.repo`), number: pr.number },
       before: f.before, accepted: today, verdict: null, helped: 0 };
   });
-  const newDeclined = declined.map((d, i) => ({ repo: repoName(d.repo, `declined[${i}].repo`), cause: text(d.cause, `declined[${i}].cause`), date: today }));
+  const newDeclined = declined.map((d, i) => ({ repo: repoName(d.repo, `declined[${i}].repo`), cause: requireText(d.cause, `declined[${i}].cause`), date: today }));
   const fresh = tally.declined.filter((d) => !(Date.parse(today) - Date.parse(d.date) > DECLINED_DAYS * DAY));
   const allFixes = [...kept, ...added];
   const allDeclined = [...fresh, ...newDeclined];
