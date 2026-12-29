@@ -320,6 +320,15 @@ test("cli start: an unsafe default branch name is refused in every mode, before 
   assert.equal(readMarker("sess-test", { SHIP_BUILDER_MARKERS: join(r.tmp, "markers") }), null);
 });
 
+test("cli start: a default branch that can't be fetched is noted, not passed off as rules without a Build environment", () => {
+  const cwd = clone("## Build environment\n\n- **Check:** `node --version`\n");
+  for (const args of [["remote", "set-head", "origin", "-d"], ["update-ref", "-d", "refs/remotes/origin/main"], ["remote", "set-url", "origin", "/nonexistent.git"]]) execFileSync("git", args, { cwd, stdio: "pipe" });
+  const r = runCli(fakeGh({}), cwd, ["start", "5", "--mode", "resume", "--specs", "5", "--unattended", "--repo", "acme/app"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.json.next, "continue");
+  assert.ok(r.json.notes.includes("shipping.md not read: origin/main couldn't be fetched"), r.json.notes.join("; "));
+});
+
 test("cli start: attended, a spec with no Slicing section is stuck and nothing is relabelled", () => {
   const cwd = clone();
   const gh = fakeGh({ [`GET ${R}/issues/6`]: { number: 6, title: "t", pr: false, body: "## Problem\n", labels: ["spec:ready"] } });

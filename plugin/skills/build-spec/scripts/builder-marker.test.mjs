@@ -190,3 +190,19 @@ test("originHead: a remote that never answers is given up on", () => {
   assert.equal(originHead(dir, { timeout: 500 }), "master");
   assert.ok(Date.now() - from < 10_000);
 });
+
+test("originHead: the caller's askpass helper stays on, terminal prompts are off", () => {
+  const { dir, git } = freshClone();
+  const seen = join(dir, "seen");
+  git("remote", "set-url", "origin", "ssh://example.invalid/x.git");
+  git("config", "core.sshCommand", `echo "$GIT_ASKPASS $GIT_TERMINAL_PROMPT" > '${seen}';:`);
+  const before = process.env.GIT_ASKPASS;
+  process.env.GIT_ASKPASS = "/helper";
+  try {
+    originHead(dir);
+  } finally {
+    if (before === undefined) delete process.env.GIT_ASKPASS;
+    else process.env.GIT_ASKPASS = before;
+  }
+  assert.equal(readFileSync(seen, "utf8").trim(), "/helper 0");
+});
