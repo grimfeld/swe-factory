@@ -191,9 +191,10 @@ export function selectWindow(merged, unmerged, now) {
   };
 }
 
-// The digest's lines for one PR's records, routine lines dropped, in this order.
+// The digest's lines for one PR's records, routine lines dropped, in this order. The decisions aren't among them: they
+// took over half the digest. The full text keeps them, and count and compare search it.
 const PARTS = [
-  ["notes", "Notes"], ["decisions", "Decisions"], ["handsOn", "After the hands-on test"], ["cost", "Cost"],
+  ["notes", "Notes"], ["handsOn", "After the hands-on test"], ["cost", "Cost"],
   ["stuck", "Stuck", { bare: true }], ["fixBeforeMerge", "Fix before merge"], ["worthFixingLater", "Worth fixing later"],
   ["records", "Records"], ["ci", "Failed CI"], ["unread", "Not read"],
 ];
@@ -201,7 +202,7 @@ const isPolish = (line) => /^\*\*Polish:\*\*/i.test(line);
 function prSection(p, { polish = true } = {}) {
   const out = [`## ${p.repo}#${p.number} ${oneLine(p.title)} (merged ${String(p.merged_at).slice(0, 10)})`];
   const r = p.recorded;
-  const kept = { ...r, notes: r.notes.filter((l) => !ROUTINE_NOTES.some((x) => x.test(l))), decisions: r.decisions.map((d) => d.split("\n")[0]),
+  const kept = { ...r, notes: r.notes.filter((l) => !ROUTINE_NOTES.some((x) => x.test(l))),
     records: (r.records ?? []).filter((l) => !ROUTINE_RECORDS.some((x) => x.test(l))),
     worthFixingLater: polish ? r.worthFixingLater : r.worthFixingLater.filter((l) => !isPolish(l)) };
   for (const [key, title, { bare } = {}] of PARTS) {
@@ -214,7 +215,7 @@ function prSection(p, { polish = true } = {}) {
 // The digest: a header, then one section per PR, newest first, at most DIGEST_MAX characters. Over that, the
 // "Polish" findings go first, then the oldest PRs, and the header says what was left out.
 // repos: the repos read; notRead: [{repo, reason}] for the ones that couldn't be.
-export const DIGEST_MAX = 80_000;
+export const DIGEST_MAX = 160_000;
 const date = (t) => String(t).slice(0, 10);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const oneLineReason = (r) => String(r ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
@@ -227,13 +228,14 @@ export function renderDigest({ dir, repos, notRead = [], window }) {
       ? `Window: the last ${WINDOW_DAYS} days, ${plural(prs.length, "factory PR")} ${span}${over}`
       : `Window: the last ${plural(prs.length, "factory PR")}, ${span}${over}`,
     `Closed without merging in that window: ${window.closedUnmerged ? `${plural(window.closedUnmerged, "factory PR")}, not read.` : "none."}`,
+    "Each PR's decisions are left out; the full text holds them.",
     ...notRead.map((x) => `Not read: ${x.repo} (${oneLineReason(x.reason)})`)];
   const polishCount = prs.reduce((n, p) => n + p.recorded.worthFixingLater.filter(isPolish).length, 0);
   const render = (polish, keep) => {
     const dropped = prs.slice(keep).map((p) => `${p.repo}#${p.number}`);
     const left = [...(polish ? [] : [plural(polishCount, "Polish finding")]),
       ...(dropped.length === 1 ? [`the oldest PR: ${dropped[0]}`] : dropped.length ? [`the ${dropped.length} oldest PRs: ${dropped.join(", ")}`] : [])];
-    const top = [...head, ...(left.length ? [`Left out to stay under 80,000 characters: ${left.join("; ")}.`] : [])].join("\n");
+    const top = [...head, ...(left.length ? [`Left out to stay under ${DIGEST_MAX.toLocaleString("en-US")} characters: ${left.join("; ")}.`] : [])].join("\n");
     return [top, ...prs.slice(0, keep).map((p) => prSection(p, { polish }))].join("\n\n") + "\n";
   };
   let polish = true, keep = prs.length;

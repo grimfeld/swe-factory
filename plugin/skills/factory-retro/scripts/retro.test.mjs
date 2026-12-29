@@ -160,17 +160,31 @@ const fullBody = [
     "<sub>pr-review · head `abcdef0` · 2026-12-20 10:00 UTC · reviewers: quality</sub>", ""),
 ].join("\n");
 
+const fullOf = (stdout) => JSON.parse(readFileSync(join(fullDir(stdout), "full.json"), "utf8"));
+
 test("collect: each block of a factory PR, where present", () => {
   const out = collect(fakeGh(repoMap("acme/a", [pr("acme/a", 7, { body: fullBody })])), "acme/a");
   assert.equal(out.status, 0, out.stderr);
   const s = out.stdout;
-  assert.match(s, /^### Decisions\n- D1: Kept one table — fewer joins\n- Retried the fetch once\. It times out on cold starts\.$/m);
   assert.match(s, /^### After the hands-on test\n- The empty state needed a hint$/m);
   assert.match(s, /^### Notes\n- tests failed on first run: missing fixture$/m);
   assert.match(s, /^### Cost\n- build 2026-12-19: \$3\.00 \(start \$0\.50, build \$2\.00, review \$0\.50\)\n- fix 2026-12-20: \$1\.10 \(fix-1 \$1\.10\)\n- adjust 2026-12-20: cost not reported \(count failed\)$/m);
   assert.match(s, /^### Stuck\nQuestion: which store\?\n- \*\*A\*\* Postgres$/m);
   assert.match(s, /^### Fix before merge\n- \*\*The retry hides a real outage\*\* \(major\): it never reports the second failure\.$/m);
   assert.match(s, /^### Worth fixing later\n- \*\*Tests:\*\* No test covers the timeout; The fixture is shared\n- \*\*Polish:\*\* A comment is stale$/m);
+});
+
+test("collect: the decisions are left out of the digest, which says so, and count still finds them in the full text", () => {
+  const out = collect(fakeGh(repoMap("acme/a", [pr("acme/a", 7, { body: fullBody })])), "acme/a");
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /^Each PR's decisions are left out; the full text holds them\.$/m);
+  assert.doesNotMatch(out.stdout, /### Decisions|Kept one table|Retried the fetch/);
+  assert.match(out.stdout, /^### After the hands-on test\n- The empty state needed a hint$/m);
+  assert.deepEqual(fullOf(out.stdout).prs[0].recorded.decisions,
+    ["D1: Kept one table — fewer joins\n  b: two tables — clearer", "Retried the fetch once. It times out on cold starts."]);
+  const counted = run(fakeGh({}), "count", "--full", join(fullDir(out.stdout), "full.json"), "--repo", "acme/a", "--block", "decisions", "--phrase", "kept one table");
+  assert.equal(counted.status, 0, counted.stderr);
+  assert.deepEqual(JSON.parse(counted.stdout).prs, [7]);
 });
 
 test("collect: a missing or malformed block is skipped, never an error, and the others are read", () => {
@@ -183,7 +197,7 @@ test("collect: a missing or malformed block is skipped, never an error, and the 
   const out = collect(fakeGh(repoMap("acme/a", [pr("acme/a", 8, { body })])), "acme/a");
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(sections(out.stdout), ["acme/a#8"]);
-  assert.match(out.stdout, /^### Decisions\n- A choice with --> inside it$/m);
+  assert.deepEqual(fullOf(out.stdout).prs[0].recorded.decisions, ["A choice with --> inside it"]);
   assert.doesNotMatch(out.stdout, /an unended note|### Notes|### Cost|### Fix before merge/);
 });
 
@@ -240,28 +254,28 @@ const polish = (i, size) => review("**Approve.** ok", "", "<details><summary>Wor
 const bigPrs = (noteSize, polishSize) => Array.from({ length: 20 }, (_, i) =>
   pr("acme/a", 100 + i, { title: `Change ${i}`, merged: day(28 - i), body: `${notes(`note-${i} ${"n".repeat(noteSize)}`)}\n${polish(i, polishSize)}` }));
 
-test("collect: over 80,000 characters, Polish findings go first, and the digest says so; the full text keeps them", () => {
-  const out = collect(fakeGh(repoMap("acme/a", bigPrs(200, 4500))), "acme/a");
+test("collect: over 160,000 characters, Polish findings go first, and the digest says so; the full text keeps them", () => {
+  const out = collect(fakeGh(repoMap("acme/a", bigPrs(200, 9000))), "acme/a");
   assert.equal(out.status, 0, out.stderr);
-  assert.ok(out.stdout.length <= 80_000, String(out.stdout.length));
+  assert.ok(out.stdout.length <= 160_000, String(out.stdout.length));
   assert.equal(sections(out.stdout).length, 20);
   assert.doesNotMatch(out.stdout, /polish-\d/);
   assert.match(out.stdout, /keep me 19/);
-  assert.match(out.stdout, /^Left out to stay under 80,000 characters: 20 Polish findings\.$/m);
+  assert.match(out.stdout, /^Left out to stay under 160,000 characters: 20 Polish findings\.$/m);
   const full = JSON.parse(readFileSync(join(fullDir(out.stdout), "full.json"), "utf8"));
   assert.equal(full.prs.length, 20);
-  assert.match(full.prs[0].recorded.worthFixingLater[1], /^\*\*Polish:\*\* polish-0 p{4500}$/);
+  assert.match(full.prs[0].recorded.worthFixingLater[1], /^\*\*Polish:\*\* polish-0 p{9000}$/);
 });
 
 test("collect: still over, the oldest PRs go next, named in the digest", () => {
-  const out = collect(fakeGh(repoMap("acme/a", bigPrs(6000, 100))), "acme/a");
+  const out = collect(fakeGh(repoMap("acme/a", bigPrs(12000, 100))), "acme/a");
   assert.equal(out.status, 0, out.stderr);
-  assert.ok(out.stdout.length <= 80_000, String(out.stdout.length));
+  assert.ok(out.stdout.length <= 160_000, String(out.stdout.length));
   const kept = sections(out.stdout);
   assert.ok(kept.length >= 12 && kept.length < 20, kept.join(" "));
   assert.equal(kept[0], "acme/a#100");
   const dropped = Array.from({ length: 20 - kept.length }, (_, i) => `acme/a#${100 + kept.length + i}`);
-  assert.match(out.stdout, new RegExp(`^Left out to stay under 80,000 characters: 20 Polish findings; the ${dropped.length} oldest PRs: ${dropped.join(", ")}\\.$`, "m"));
+  assert.match(out.stdout, new RegExp(`^Left out to stay under 160,000 characters: 20 Polish findings; the ${dropped.length} oldest PRs: ${dropped.join(", ")}\\.$`, "m"));
 });
 
 test("collect: the full text is saved untrimmed in the run's own folder under the temporary folder, routine lines kept", () => {
