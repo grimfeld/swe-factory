@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Token usage of ship's builds: what each spec cost.
 // rows, price and prices.json: called from build-spec's cost step (#424).
+// findTranscripts, readTranscripts, addUsage, columns and loadPrices: also read by factory-retro's retro.mjs spent.
 //
 //   count --specs 602,603 [--session <id>] [--projects <dir>]
 //     Run by a builder in its cloud session. Reads this session's transcript and
@@ -90,7 +91,7 @@ function jsonlFiles(dir) {
   });
 }
 
-function findTranscripts(projects, session) {
+export function findTranscripts(projects, session) {
   const projectDirs = readdirSync(projects).map((d) => join(projects, d)).filter((d) => statSync(d).isDirectory());
   let main = null;
   if (session) {
@@ -130,7 +131,7 @@ const COLD_WRITE = 50_000;
 // count needs, and where each Agent call (by tool_use id) was made from.
 // In the main transcript it also follows the marks, in line order: each message
 // and Agent call carries the latest mark at or before it (`mark`, or undefined).
-function readTranscripts(main, files) {
+export function readTranscripts(main, files) {
   const messages = new Map();
   const spawnedFrom = new Map();
   let marked = false;
@@ -225,7 +226,7 @@ function agentTypeOf(file) {
   try { return String(JSON.parse(readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8")).agentType ?? "unknown"); } catch { return "unknown"; }
 }
 
-function addUsage(bucket, model, u) {
+export function addUsage(bucket, model, u) {
   const t = (bucket[model] ??= Object.fromEntries(FIELDS.map((f) => [f, 0])));
   // Transcripts without the 5m/1h split count every cache write as 5-minute.
   const w5m = u.cache_creation ? (u.cache_creation.ephemeral_5m_input_tokens ?? 0) : (u.cache_creation_input_tokens ?? 0);
