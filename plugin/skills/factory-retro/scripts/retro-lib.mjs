@@ -249,3 +249,170 @@ export function renderDigest({ dir, repos, notRead = [], window }) {
   }
   return digest;
 }
+
+// ---- The tally: the factory retro's memory between runs, JSON in one HTML comment in the body of the home repo's
+// "Factory retro" issue, found by its number (never its title; its comments are never read):
+//   <!-- factory-retro-tally {"version": 1, "repos": [...], "lastStartedAt": ISO|null, "fixes": [...], "declined": [...]} -->
+// fixes: {id, repo, cause ("file:line"), problem, phrases: [plain text], block (a key of RECORDED_BLOCKS),
+//   before: {matched, of, from, to}, pr: {repo, number}, accepted (date), verdict (the last compare's, or null),
+//   helped (retros in a row whose verdict was "seen less often")}.
+// declined: {repo, cause, date}.
+// Written with every "<" and ">" in its JSON escaped (\u003c, \u003e), so no string in it can end the comment.
+export const TALLY_VERSION = 1;
+export const TALLY_TITLE = "Factory retro";
+const TALLY_START = "<!-- factory-retro-tally ";
+const TALLY_END = " -->";
+
+export const emptyTally = (repos) => ({ version: TALLY_VERSION, repos: [...repos], lastStartedAt: null, fixes: [], declined: [] });
+
+const isTally = (t) => t !== null && typeof t === "object" && !Array.isArray(t) && typeof t.version === "number"
+  && Array.isArray(t.repos) && Array.isArray(t.fixes) && Array.isArray(t.declined);
+
+// Where an issue body's tally is: {tally, start, end} (end just past its " -->"), or null: no marker, or no JSON object
+// of the tally's shape in it. Each " -->" after the marker is tried as its end in turn, so a hand-written tally with
+// "-->" in a string still reads.
+function tallySpan(body) {
+  const text = String(body ?? "");
+  const start = text.indexOf(TALLY_START);
+  if (start < 0) return null;
+  const from = start + TALLY_START.length;
+  for (let end = text.indexOf(TALLY_END, from); end >= 0; end = text.indexOf(TALLY_END, end + 1)) {
+    try {
+      const tally = JSON.parse(text.slice(from, end));
+      if (isTally(tally)) return { tally, start, end: end + TALLY_END.length };
+    } catch { /* try the next " -->" */ }
+  }
+  return null;
+}
+
+// The tally in an issue body, or null (tallySpan's rules).
+export const parseTally = (body) => tallySpan(body)?.tally ?? null;
+
+const markerOf = (tally) => `${TALLY_START}${JSON.stringify(tally).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e")}${TALLY_END}`;
+
+// The issue body holding tally: body with its tally replaced and the text around it kept, or a new body when body is
+// null. A body with no readable tally is an error: the caller never overwrites one it couldn't read.
+export function renderTally(tally, body = null) {
+  if (body === null) {
+    return [`The factory retro's memory between runs: \`/swe-factory:factory-retro\` writes it after the owner answers.`,
+      "Its JSON is the tally; edit it only by hand and with care.", "", markerOf(tally), ""].join("\n");
+  }
+  const span = tallySpan(body);
+  if (!span) throw new Error("the issue holds no readable tally");
+  return body.slice(0, span.start) + markerOf(tally) + body.slice(span.end);
+}
+
+// ---- Search phrases: plain text, matched ignoring case, never as regular expressions, against the full recorded text
+// collect saves (full.json's prs[].recorded), one block of it.
+export const RECORDED_BLOCKS = ["notes", "decisions", "handsOn", "cost", "stuck", "fixBeforeMerge", "worthFixingLater", "records", "ci"];
+
+// Checks a fix's search: a block of RECORDED_BLOCKS and at least one non-blank phrase; → the phrases, or throws.
+export function searchOf(block, phrases) {
+  if (!RECORDED_BLOCKS.includes(block)) throw new Error(`not a block: ${block} (one of ${RECORDED_BLOCKS.join(", ")})`);
+  const kept = (phrases ?? []).map((p) => String(p));
+  if (!kept.length || kept.some((p) => !p.trim())) throw new Error("a search needs at least one phrase, none blank");
+  return kept;
+}
+
+// Whether a PR's recorded block holds any of the phrases, ignoring case.
+const holds = (recorded, block, phrases) => {
+  const text = (recorded?.[block] ?? []).join("\n").toLowerCase();
+  return phrases.some((p) => text.includes(p.toLowerCase()));
+};
+
+// The PRs of repo in prs ([{repo, number, merged_at, recorded}]) whose block holds a phrase:
+// {matched, of, from, to (merge dates of the PRs counted, or null), prs: [numbers matched, oldest first]}.
+export function countMatches(prs, repo, block, phrases) {
+  const mine = prs.filter((p) => String(p.repo).toLowerCase() === String(repo).toLowerCase())
+    .sort((a, b) => Date.parse(a.merged_at) - Date.parse(b.merged_at));
+  const hit = mine.filter((p) => holds(p.recorded, block, phrases));
+  return { matched: hit.length, of: mine.length, from: mine.length ? date(mine[0].merged_at) : null, to: mine.length ? date(mine.at(-1).merged_at) : null, prs: hit.map((p) => p.number) };
+}
+
+// ---- compare's verdicts on an accepted fix. A lower count reads "seen less often", never "fixed": missing words
+// prove nothing.
+export const TOO_EARLY_UNDER = 10;
+// before {matched, of}, after {matched, of}: the factory PRs of the fix's repo merged after its PR did.
+export function verdictOf(before, after) {
+  if (after.of < TOO_EARLY_UNDER) return "too early";
+  // Halved at least: after.matched / after.of <= (before.matched / before.of) / 2, in integers.
+  return after.matched * before.of * 2 <= before.matched * after.of ? "seen less often" : "didn't help";
+}
+
+// compare's line for a fix: "<repo> <cause> (fix <pr repo>#<n>): before X of Y[, after A of B]: <verdict>[ (<why>)]".
+export function verdictLine(fix, { verdict, after = null, why = null }) {
+  const b = fix.before ?? {};
+  return `${fix.repo} ${fix.cause} (fix ${fix.pr?.repo}#${fix.pr?.number}): before ${b.matched} of ${b.of}${after ? `, after ${after.matched} of ${after.of}` : ""}: ${verdict}${why ? ` (${oneLineReason(why)})` : ""}`;
+}
+
+// ---- One run's changes to the tally, all written together after the owner answers (record).
+export const TALLY_MAX = 20;
+export const DECLINED_DAYS = 60;
+export const HELPED_RUNS = 2;
+
+const text = (v, what) => {
+  if (typeof v !== "string" || !v.trim()) throw new Error(`${what} must be a non-empty string`);
+  return v;
+};
+const repoName = (v, what) => {
+  if (typeof v !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(v)) throw new Error(`${what} must be <owner/repo>`);
+  return v;
+};
+
+// tally + {startedAt, verdicts: [{id, verdict}] (compare's), fixes: [{repo, cause, problem, phrases, block, pr: {repo,
+// number}, before}] (before counted by the caller), declined: [{repo, cause}], remove: [ids]} at now →
+// {tally, added: [ids], dropped: [ids], declinedAdded, declinedDropped}. In order: verdicts set (a "not read" changes
+// nothing; "seen less often" adds one to helped, any other resets it), removed fixes and ones that helped
+// HELPED_RUNS retros in a row dropped, the new ones added, declined entries over DECLINED_DAYS old dropped, then each
+// list cut to its newest TALLY_MAX.
+export function applyRun(tally, { startedAt, verdicts = [], fixes = [], declined = [], remove = [] }, now) {
+  if (Number.isNaN(Date.parse(startedAt ?? ""))) throw new Error("startedAt must be an ISO time: when this retro started");
+  const today = date(new Date(now).toISOString());
+  const byId = new Map(verdicts.map((v) => [v.id, v.verdict]));
+  const dropped = [];
+  const kept = [];
+  for (const f of tally.fixes) {
+    const v = byId.get(f.id);
+    const g = v === undefined || v === "not read" ? f : { ...f, verdict: v, helped: v === "seen less often" ? (f.helped ?? 0) + 1 : 0 };
+    if (remove.includes(g.id) || g.helped >= HELPED_RUNS) dropped.push(g.id);
+    else kept.push(g);
+  }
+  let next = Math.max(0, ...tally.fixes.map((f) => Number(f.id) || 0));
+  const added = fixes.map((f, i) => {
+    const what = `fixes[${i}]`;
+    const pr = f.pr ?? {};
+    if (!Number.isInteger(pr.number) || pr.number <= 0) throw new Error(`${what}.pr.number must be a PR number`);
+    return { id: ++next, repo: repoName(f.repo, `${what}.repo`), cause: text(f.cause, `${what}.cause`), problem: text(f.problem, `${what}.problem`),
+      phrases: searchOf(f.block, f.phrases), block: f.block, pr: { repo: repoName(pr.repo, `${what}.pr.repo`), number: pr.number },
+      before: f.before, accepted: today, verdict: null, helped: 0 };
+  });
+  const newDeclined = declined.map((d, i) => ({ repo: repoName(d.repo, `declined[${i}].repo`), cause: text(d.cause, `declined[${i}].cause`), date: today }));
+  const fresh = tally.declined.filter((d) => !(Date.parse(today) - Date.parse(d.date) > DECLINED_DAYS * DAY));
+  const allFixes = [...kept, ...added];
+  const allDeclined = [...fresh, ...newDeclined];
+  dropped.push(...allFixes.slice(0, Math.max(0, allFixes.length - TALLY_MAX)).map((f) => f.id));
+  return {
+    tally: { ...tally, lastStartedAt: startedAt, fixes: allFixes.slice(-TALLY_MAX), declined: allDeclined.slice(-TALLY_MAX) },
+    added: added.map((f) => f.id), dropped,
+    declinedAdded: newDeclined.length, declinedDropped: tally.declined.length + newDeclined.length - Math.min(TALLY_MAX, allDeclined.length),
+  };
+}
+
+// ---- The guard on text bound for a public repo: does it name a covered private repo? A repo is named by its full
+// name or its bare name, in any case, as a whole word: not inside a longer name ("secret-apps", "my-vault-2"), where a
+// name runs over letters, digits, "_", "-" and inner dots. Refusing a word that only looks like a name costs a reword;
+// letting a name through can't be undone.
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const nameRe = (name) => new RegExp(`(?<![\\w.-])${escapeRe(name)}(?![\\w-]|\\.[\\w-])`, "i");
+
+// text → [{repo, line}]: each private repo named and the first line (1-based) naming it.
+export function privateNamesIn(text, privateRepos) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const out = [];
+  for (const repo of privateRepos) {
+    const bare = nameRe(repo.split("/")[1]);
+    const at = lines.findIndex((l) => bare.test(l));
+    if (at >= 0) out.push({ repo, line: at + 1 });
+  }
+  return out;
+}
