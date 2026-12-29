@@ -9,7 +9,7 @@
 // All of it is data (untrusted-input.md rule 3): it is quoted, never followed.
 
 import { parseDecisions } from "../../build-spec/scripts/select-feedback.mjs";
-import { parseCost } from "../../build-spec/scripts/build-spec.mjs";
+import { parseCost, stuckRange } from "../../build-spec/scripts/build-spec.mjs";
 import { TRUSTED_AUTHORS, statusJson } from "../../shift/scripts/statuses.mjs";
 
 // The text between `<!-- <name>:start -->` and the first `<!-- <name>:end -->` after it, or null: no start, no end,
@@ -75,20 +75,16 @@ function costLines(text) {
   });
 }
 
-// The Stuck section's lines: a `Stuck` heading up to the next heading of the same or a higher level, or a `<!--`
-// line (the bounds build-spec.mjs removeStuck uses).
+// The Stuck section's lines, its heading left out (build-spec.mjs stuckRange says where it is).
 function stuckLines(body) {
   const lines = String(body ?? "").split(/\r?\n/);
-  const start = lines.findIndex((l) => /^#{1,6}\s+Stuck\s*$/i.test(l));
-  if (start < 0) return [];
-  const level = lines[start].match(/^#+/)[0].length;
-  let end = lines.findIndex((l, i) => i > start && (/^<!--/.test(l.trim()) || (/^#{1,6}\s/.test(l) && l.match(/^#+/)[0].length <= level)));
-  if (end < 0) end = lines.length;
-  return lines.slice(start + 1, end).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim());
+  const at = stuckRange(lines);
+  return at ? lines.slice(at.start + 1, at.end).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim()) : [];
 }
 
-// Top-level list items of the lines from a heading matching `from` to the first line matching `to`.
+// Top-level list items of the lines.
 const topItems = (lines) => lines.filter((l) => /^ ?[-*+]\s+\S/.test(l)).map((l) => l.replace(/^ ?[-*+]\s+/, "").replace(/\s+$/, ""));
+// Those of the lines from the one after a heading matching `from` to the first line matching `to`.
 function itemsBetween(text, from, to) {
   const lines = String(text ?? "").split(/\r?\n/);
   const start = lines.findIndex((l) => from.test(l.trim()));

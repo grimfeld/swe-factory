@@ -185,16 +185,23 @@ export function spliceBlock(body, name, block, { before, after } = {}) {
   return `${b.replace(/\s*$/, "")}\n\n${text}\n`;
 }
 
-// The body without its Stuck section: a `Stuck` heading up to the next heading of the same or a higher level,
-// or a `<!--` marker line (the shift's snapshot.mjs reads the section with the same bounds).
+// Where a body's Stuck section is, in its lines: {start, end} (end just past it), or null. It runs from a `Stuck`
+// heading to the next heading of the same or a higher level, or a `<!--` marker line (the shift's snapshot.mjs
+// reads the section with the same bounds).
+export function stuckRange(lines) {
+  const start = lines.findIndex((l) => /^#{1,6}\s+Stuck\s*$/i.test(l));
+  if (start < 0) return null;
+  const level = lines[start].match(/^#+/)[0].length;
+  const end = lines.findIndex((l, i) => i > start && (/^<!--/.test(l.trim()) || (/^#{1,6}\s/.test(l) && l.match(/^#+/)[0].length <= level)));
+  return { start, end: end < 0 ? lines.length : end };
+}
+
+// The body without its Stuck section.
 export function removeStuck(body) {
   const lines = String(body ?? "").split("\n");
-  const start = lines.findIndex((l) => /^#{1,6}\s+Stuck\s*$/i.test(l));
-  if (start < 0) return String(body ?? "");
-  const level = lines[start].match(/^#+/)[0].length;
-  let end = lines.findIndex((l, i) => i > start && (/^<!--/.test(l.trim()) || (/^#{1,6}\s/.test(l) && l.match(/^#+/)[0].length <= level)));
-  if (end < 0) end = lines.length;
-  return [...lines.slice(0, start), ...lines.slice(end)].join("\n").replace(/\n{3,}/g, "\n\n");
+  const at = stuckRange(lines);
+  if (!at) return String(body ?? "");
+  return [...lines.slice(0, at.start), ...lines.slice(at.end)].join("\n").replace(/\n{3,}/g, "\n\n");
 }
 
 // The body with its Stuck section set to text: below the build sections (cost, notes, decisions), above the
