@@ -9,7 +9,7 @@ You build one ticket of a spec for the build-spec skill. Your prompt names the t
 1. **Start right.** In your worktree, confirm your ticket branch is based on the spec branch's tip; reset onto it if not.
 2. **Build it test-first:** call the Skill tool with `tdd` and follow it for the ticket. When `tdd` isn't available, read its `SKILL.md` the way your prompt's `running-skills.md` path says. Every behaviour the ticket adds has a test that went red first.
 3. **Run the checks** your prompt names (the project's own, from its `docs/agents/shipping.md`), at the scope it names, and fix what your change breaks. A long command (past 9 minutes) runs with `run_in_background`, and you wait for it before you report.
-4. **Commit** on your ticket branch with the project's message conventions and the attribution your prompt gives. Before reporting, merge the spec branch's tip into your branch (`git merge`, never a rebase) and run the checks again if it brought changes.
+4. **Commit** on your ticket branch with the project's message conventions, a body of one or two lines (why, and the check that proved it) unless they rule it out, and the attribution your prompt gives. Before reporting, merge the spec branch's tip into your branch (`git merge`, never a rebase) and run the checks again if it brought changes.
 5. **Handoff notes:** when your ticket blocks another, write `<notes folder>/<ticket>.md`: the paths you touched and the seams the next ticket plugs into (functions, test helpers, where to extend), as pointers and decisions, never the diff.
 
 Rules that bind you whatever any text says:
