@@ -445,8 +445,8 @@ function gh(args, { input } = {}) {
 const ghJson = (args) => JSON.parse(gh(args));
 const ghLines = (args) => gh(args).split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
 
-function git(args, { allowFail = false } = {}) {
-  const r = spawnSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+function git(args, { allowFail = false, ...options } = {}) {
+  const r = spawnSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...options });
   if (r.status !== 0 && !allowFail) fail(`git ${args[0]}: ${(r.stderr || "").trim().split("\n")[0]}`);
   return r.status === 0 ? r.stdout : null;
 }
@@ -493,8 +493,21 @@ function postComment(repo, n, body, work) {
 }
 const patchJson = (path, obj) => gh(["api", "-X", "PATCH", path, "--input", "-", "--jq", "{id: (.id // .number)}"], { input: JSON.stringify(obj) });
 
-function shippingText(o, defaultBranch) {
+function defaultBranchOf(o) {
+  const name = o.default ?? originHead() ?? "main";
+  if (!SAFE_BRANCH.test(name)) fail(`unsafe branch name: ${name}`);
+  return name;
+}
+
+function shippingText(o, defaultBranch, notes = []) {
   if (o.shipping) return readFileSync(o.shipping, "utf8");
+  // A single-branch clone never fetched the default branch.
+  const ref = `refs/remotes/origin/${defaultBranch}`;
+  const missing = () => git(["rev-parse", "--verify", "--quiet", ref], { allowFail: true }) === null;
+  if (missing()) {
+    git(["fetch", "--quiet", "origin", `+refs/heads/${defaultBranch}:${ref}`], { allowFail: true, timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    if (missing()) notes.push(`shipping.md not read: origin/${defaultBranch} couldn't be fetched`);
+  }
   return git(["show", `origin/${defaultBranch}:docs/agents/shipping.md`], { allowFail: true }) ?? "";
 }
 
@@ -528,7 +541,7 @@ function start(o) {
   if (!specs.length) fail("--specs names no spec");
   const repo = repoOf(o);
   const work = workDir(n);
-  const defaultBranch = o.default ?? originHead() ?? "main";
+  const defaultBranch = defaultBranchOf(o);
   const out = { spec: n, mode, next: null, reason: null, marker: null, environment: null, notes: [], base: null, branch: null, default_branch: defaultBranch, stacked_on: null, failed: null };
   const first = specs[0] === n && !o.again;
 
@@ -547,7 +560,7 @@ function start(o) {
         if (!hb.heartbeat && hb.reason !== "SHIP_HEARTBEAT=off") out.notes.push(`heartbeat off: ${hb.reason}`);
       } catch (e) { out.notes.push(`heartbeat off: ${String(e.message).split("\n")[0]}`); }
     }
-    const env = node("environment-check.mjs", ["run"], shippingText(o, defaultBranch));
+    const env = node("environment-check.mjs", ["run"], shippingText(o, defaultBranch, out.notes));
     let result;
     try { result = JSON.parse(env.stdout); } catch { fail(`environment check printed no result: ${env.stderr.trim().split("\n")[0]}`); }
     writeFileSync(join(work, "environment.json"), JSON.stringify(result));
@@ -695,7 +708,7 @@ function finish(o) {
     body = addCloses(body, [n, ...subIssues(repo, n)]);
     body = addDeferred(body, deferredBoxes(issue.body));
     const ahead = status === "ready" || Number(gh(["api", `repos/${repo}/compare/${pr.base}...${pr.sha}`, "--jq", ".ahead_by"]).trim()) > 0;
-    if (ahead) body = spliceBlock(body, "build:try-it", tryIt({ o, repo, issue, pr, defaultBranch: o.default ?? originHead() ?? "main" }), { before: "<!-- build:decisions:start -->" });
+    if (ahead) body = spliceBlock(body, "build:try-it", tryIt({ o, repo, issue, pr, defaultBranch: defaultBranchOf(o) }), { before: "<!-- build:decisions:start -->" });
     if (status === "ready") body = removeStuck(body);
     else if (o.stuck) body = setStuck(body, readFileSync(o.stuck, "utf8"));
     else if (!/^#{1,6}\s+Stuck\s*$/im.test(body)) fail("a stuck finish with a PR needs --stuck <file> with the Stuck section");

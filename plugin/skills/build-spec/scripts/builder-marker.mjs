@@ -9,7 +9,7 @@
 //       Run by build-spec as the first thing an unattended run does. Writes <dir>/<session id>.json:
 //         {"session", "specs": [<n>, …], "mode", "pr": <n>|null, "default_branch": <branch>|null,
 //          "cwd": <where it was written>, "written_at": <ISO time>}
-//       and prints {"marker": <path>}. --default defaults to origin/HEAD of the current checkout. A marker already
+//       and prints {"marker": <path>}. --default defaults to origin's default branch (originHead). A marker already
 //       there (a subagent shares its parent's session id) is merged into, not replaced: its specs gain the new ones
 //       and everything else it holds stays.
 //       The session id is CLAUDE_CODE_SESSION_ID (what the hooks get as session_id). Without one, or when <dir> isn't
@@ -135,11 +135,26 @@ export function parseSpecs(text = "") {
   return [...String(text).matchAll(/\d+/g)].map((m) => Number(m[0]));
 }
 
-// The default branch origin/HEAD names in a checkout, or null.
-export function originHead(dir = process.cwd()) {
+// The default branch the checkout's own origin/HEAD names, or null. Asks no remote, so the guard's hook can use it:
+// it must end within its timeout and run no program the repository's configuration names.
+export function localOriginHead(dir = process.cwd()) {
   const r = spawnSync("git", ["-C", dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
   const ref = r.status === 0 ? r.stdout.trim() : "";
   return ref.startsWith("origin/") ? ref.slice("origin/".length) : null;
+}
+
+// The default branch of origin, or null. A fresh cloud clone has no origin/HEAD: then it asks the remote (never
+// prompting in the terminal) and records the answer as origin/HEAD, for the next caller and the guard. With no answer,
+// it is whichever of main and master was fetched (references/project-docs.md), which isn't recorded.
+export function originHead(dir = process.cwd(), { timeout = 15_000 } = {}) {
+  const local = localOriginHead(dir);
+  if (local) return local;
+  const git = (...args) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  const r = git("ls-remote", "--symref", "origin", "HEAD");
+  const name = r.status === 0 ? r.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1] : null;
+  if (!name) return ["main", "master"].find((b) => git("show-ref", "--verify", "--quiet", `refs/remotes/origin/${b}`).status === 0) ?? null;
+  git("remote", "set-head", "--", "origin", name); // fails when that branch was never fetched: the name still stands
+  return name;
 }
 
 function option(argv, name) {

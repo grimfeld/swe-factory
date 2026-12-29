@@ -346,6 +346,21 @@ function gitRepo() {
 const PUSH_TO_MAIN = "[remote \"origin\"]\n\tpush = HEAD:refs/heads/main\n";
 const real = (command, dir) => decide(bash(command, dir), { marker, git: realGit });
 
+test("with no origin/HEAD the guard protects main and master and never asks the remote", () => {
+  const r = gitRepo();
+  try {
+    r.git("remote", "set-head", "origin", "-d");
+    const ran = join(r.root, "ran");
+    r.git("config", "remote.origin.uploadpack", `touch ${ran}; git-upload-pack`);
+    assert.ok(real("git push origin HEAD:main", r.dir));
+    assert.ok(real("git push origin HEAD:master", r.dir));
+    assert.equal(real("git push origin spec/314-x:spec/314-x", r.dir), null);
+    assert.equal(existsSync(ran), false, "the hook ran a program the repository's configuration names");
+  } finally {
+    r.done();
+  }
+});
+
 test("effective config: a configured refspec, push.default or upstream that writes main is denied", () => {
   const r = gitRepo();
   try {
