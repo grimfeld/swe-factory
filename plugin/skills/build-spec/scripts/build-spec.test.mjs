@@ -290,21 +290,34 @@ test("cli start: a build marks the session, checks the environment, relabels and
 });
 
 test("cli start: with no origin/HEAD and no --default, the environment check and the base come from the remote's default branch", () => {
-  const cwd = clone("## Build environment\n\n- **Setup:** none\n- **Check:** `node --version`\n", "master");
+  for (const singleBranch of [false, true]) {
+    const cwd = clone("## Build environment\n\n- **Setup:** none\n- **Check:** `node --version`\n", "master");
+    execFileSync("git", ["remote", "set-head", "origin", "-d"], { cwd, stdio: "pipe" });
+    if (singleBranch) execFileSync("git", ["update-ref", "-d", "refs/remotes/origin/master"], { cwd, stdio: "pipe" }); // never fetched
+    const gh = fakeGh({
+      [`GET ${R}/issues/5`]: { number: 5, state: "open", title: "Save button", pr: false, body: SPEC_BODY, labels: ["spec:ready"] },
+      [`GET ${R}/pulls?state=open&per_page=100`]: [],
+      [`DELETE ${R}/issues/5/labels/spec:ready`]: "1",
+      [`POST ${R}/issues/5/labels`]: "1",
+    });
+    const r = runCli(gh, cwd, ["start", "5", "--mode", "build", "--specs", "5", "--unattended", "--repo", "acme/app"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.json.default_branch, "master");
+    assert.equal(r.json.base, "master");
+    assert.equal(r.json.environment, "passed");
+    assert.deepEqual(r.json.notes, ["environment check passed: `node --version`"]);
+    assert.equal(JSON.parse(readFileSync(r.json.marker, "utf8")).default_branch, "master");
+  }
+});
+
+test("cli start: an unsafe default branch name is refused in every mode, before anything is written", () => {
+  const cwd = clone("# Shipping\n", "x$(id)");
   execFileSync("git", ["remote", "set-head", "origin", "-d"], { cwd, stdio: "pipe" });
-  const gh = fakeGh({
-    [`GET ${R}/issues/5`]: { number: 5, state: "open", title: "Save button", pr: false, body: SPEC_BODY, labels: ["spec:ready"] },
-    [`GET ${R}/pulls?state=open&per_page=100`]: [],
-    [`DELETE ${R}/issues/5/labels/spec:ready`]: "1",
-    [`POST ${R}/issues/5/labels`]: "1",
-  });
-  const r = runCli(gh, cwd, ["start", "5", "--mode", "build", "--specs", "5", "--unattended", "--repo", "acme/app"]);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.json.default_branch, "master");
-  assert.equal(r.json.base, "master");
-  assert.equal(r.json.environment, "passed");
-  assert.deepEqual(r.json.notes, ["environment check passed: `node --version`"]);
-  assert.equal(JSON.parse(readFileSync(r.json.marker, "utf8")).default_branch, "master");
+  const gh = fakeGh({});
+  const r = runCli(gh, cwd, ["start", "5", "--mode", "resume", "--specs", "5", "--unattended", "--repo", "acme/app"]);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /unsafe branch name: x\$\(id\)/);
+  assert.equal(readMarker("sess-test", { SHIP_BUILDER_MARKERS: join(r.tmp, "markers") }), null);
 });
 
 test("cli start: attended, a spec with no Slicing section is stuck and nothing is relabelled", () => {

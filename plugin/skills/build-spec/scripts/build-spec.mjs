@@ -495,6 +495,9 @@ const patchJson = (path, obj) => gh(["api", "-X", "PATCH", path, "--input", "-",
 
 function shippingText(o, defaultBranch) {
   if (o.shipping) return readFileSync(o.shipping, "utf8");
+  // A single-branch clone never fetched the default branch.
+  const ref = `refs/remotes/origin/${defaultBranch}`;
+  if (git(["rev-parse", "--verify", "--quiet", ref], { allowFail: true }) === null) git(["fetch", "--quiet", "origin", `+refs/heads/${defaultBranch}:${ref}`], { allowFail: true });
   return git(["show", `origin/${defaultBranch}:docs/agents/shipping.md`], { allowFail: true }) ?? "";
 }
 
@@ -529,6 +532,7 @@ function start(o) {
   const repo = repoOf(o);
   const work = workDir(n);
   const defaultBranch = o.default ?? originHead() ?? "main";
+  if (!SAFE_BRANCH.test(defaultBranch)) fail(`unsafe branch name: ${defaultBranch}`);
   const out = { spec: n, mode, next: null, reason: null, marker: null, environment: null, notes: [], base: null, branch: null, default_branch: defaultBranch, stacked_on: null, failed: null };
   const first = specs[0] === n && !o.again;
 

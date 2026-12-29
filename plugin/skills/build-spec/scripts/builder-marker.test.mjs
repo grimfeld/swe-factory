@@ -169,12 +169,15 @@ test("originHead: an odd branch name is returned whole, never read as an option"
   }
 });
 
-test("originHead: null with no remote, an unreachable one or a detached remote HEAD", () => {
-  const { dir, remote, git } = freshClone();
+test("originHead: with no answer, whichever of main and master was fetched, not recorded; else null", () => {
+  const { dir, remote, git } = freshClone("master");
   execFileSync("git", ["--git-dir", remote, "update-ref", "--no-deref", "HEAD", git("rev-parse", "HEAD")]);
-  assert.equal(originHead(dir), null, "detached");
+  assert.equal(originHead(dir), "master", "detached");
   git("remote", "set-url", "origin", "/nonexistent.git");
-  assert.equal(originHead(dir), null, "unreachable");
+  assert.equal(originHead(dir), "master", "unreachable");
+  assert.equal(localOriginHead(dir), null, "a guess isn't recorded");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  assert.equal(originHead(dir), "main", "main comes first");
   git("remote", "remove", "origin");
   assert.equal(originHead(dir), null, "no remote");
 });
@@ -184,6 +187,6 @@ test("originHead: a remote that never answers is given up on", () => {
   git("remote", "set-url", "origin", "ssh://example.invalid/x.git");
   git("config", "core.sshCommand", "sleep 30;:");
   const from = Date.now();
-  assert.equal(originHead(dir, { timeout: 500 }), null);
+  assert.equal(originHead(dir, { timeout: 500 }), "master");
   assert.ok(Date.now() - from < 10_000);
 });

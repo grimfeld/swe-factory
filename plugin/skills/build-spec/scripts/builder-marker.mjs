@@ -144,14 +144,15 @@ export function localOriginHead(dir = process.cwd()) {
 }
 
 // The default branch of origin, or null. A fresh cloud clone has no origin/HEAD: then it asks the remote (never
-// prompting for credentials) and records the answer as origin/HEAD, for the next caller and the guard.
+// prompting in the terminal) and records the answer as origin/HEAD, for the next caller and the guard. With no answer,
+// it is whichever of main and master was fetched (references/project-docs.md), which isn't recorded.
 export function originHead(dir = process.cwd(), { timeout = 15_000 } = {}) {
   const local = localOriginHead(dir);
   if (local) return local;
-  const git = (...args) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "" } });
+  const git = (...args) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
   const r = git("ls-remote", "--symref", "origin", "HEAD");
   const name = r.status === 0 ? r.stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1] : null;
-  if (!name) return null;
+  if (!name) return ["main", "master"].find((b) => git("show-ref", "--verify", "--quiet", `refs/remotes/origin/${b}`).status === 0) ?? null;
   git("remote", "set-head", "--", "origin", name); // fails when that branch was never fetched: the name still stands
   return name;
 }

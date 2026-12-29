@@ -327,6 +327,17 @@ test("with no origin/HEAD (a fresh cloud clone) it protects both main and master
   }
 });
 
+test("with no origin/HEAD, a push to both main and master is blocked even when the remote lacks one", () => {
+  const dir = repo({ pushed: false });
+  try {
+    git(dir, "push", "-q", "origin", "HEAD:refs/heads/master");
+    assert.equal(run(dir, "git push origin HEAD:main HEAD:master").status, 2);
+    assert.equal(run(dir, "git push origin HEAD:master").status, 2);
+  } finally {
+    rm(dir);
+  }
+});
+
 test("git-rules.mjs is an exact copy of the plugin's shared module", () => {
   // project-me installs this folder's copy into the project; build-spec's builder guard uses the original.
   const copy = readFileSync(join(HERE, "git-rules.mjs"), "utf8");
