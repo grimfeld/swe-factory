@@ -399,19 +399,24 @@ export function applyRun(tally, { startedAt, verdicts = [], fixes = [], declined
 }
 
 // ---- The guard on text bound for a public repo: does it name a covered private repo? A repo is named by its full
-// name or its bare name, in any case, as a whole word: not inside a longer name ("secret-apps", "my-vault-2"), where a
-// name runs over letters, digits, "_", "-" and inner dots. Refusing a word that only looks like a name costs a reword;
-// letting a name through can't be undone.
+// name, anywhere in a line, or by its bare name as a whole word: not inside a longer name ("secret-apps",
+// "my-vault-2"), where a name runs over letters, digits, "_" and "-", and a dot before it. Both in any case, with
+// percent-encoding decoded. Refusing a word that only looks like a name costs a reword; letting a name through
+// can't be undone.
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const nameRe = (name) => new RegExp(`(?<![\\w.-])${escapeRe(name)}(?![\\w-]|\\.[\\w-])`, "i");
+const nameRe = (name) => new RegExp(`(?<![\\w.-])${escapeRe(name)}(?![\\w-])`, "i");
+// Each run of %XX decoded; a run that isn't valid stays as it is, so one stray "%" hides nothing else.
+const decoded = (line) => line.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+  try { return decodeURIComponent(run); } catch { return run; }
+});
 
 // text → [{repo, line}]: each private repo named and the first line (1-based) naming it.
 export function privateNamesIn(text, privateRepos) {
-  const lines = String(text ?? "").split(/\r?\n/);
+  const lines = String(text ?? "").split(/\r?\n/).map((l) => decoded(l).toLowerCase());
   const out = [];
   for (const repo of privateRepos) {
-    const bare = nameRe(repo.split("/")[1]);
-    const at = lines.findIndex((l) => bare.test(l));
+    const full = repo.toLowerCase(), bare = nameRe(repo.split("/")[1]);
+    const at = lines.findIndex((l) => l.includes(full) || bare.test(l));
     if (at >= 0) out.push({ repo, line: at + 1 });
   }
   return out;

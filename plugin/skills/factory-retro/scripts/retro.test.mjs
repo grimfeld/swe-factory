@@ -640,3 +640,9 @@ test("guard: a repo whose visibility can't be read is an error, never a pass", (
   assert.equal(out.status, 1);
   assert.match(out.stderr, /^retro: can't (read|tell whether) acme\/vault/i);
 });
+
+test("guard: a clone URL, a wiki's name or an encoded name of a private repo is refused", () => {
+  for (const text of ["git clone https://github.com/acme/vault.git", "see acme/vault.wiki", "path=acme%2Fvault", "100% sure: acme%2Fvault", "open vault.git"]) {
+    assert.equal(guardRun(text).out.status, 2, text);
+  }
+});
