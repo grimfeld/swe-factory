@@ -355,6 +355,25 @@ Runs a retro on a session (mattpocock's `retro`: navigation, automated checks, c
 
 `retro` is user-invoked only, so the skill reads its `SKILL.md` rather than calling it; install it from [mattpocock/skills](https://github.com/mattpocock/skills).
 
+Use `retro-issues` for one session. For problems that repeat across the whole factory's PRs, use `factory-retro`.
+
+### `/swe-factory:factory-retro`
+
+One retro across every recent merged factory PR of the repos the shift manages, to fix what recurs rather than every finding:
+
+1. **Collect:** a script reads what each PR already records (notes, decisions, cost, review findings, stuck reasons, `night-shift` and `land` records from trusted authors, failed CI steps) over the last 20 factory PRs or 14 days, with no AI.
+2. **Find what repeats:** one short read-only pass keeps a problem only when at least 3 PRs of one repo show it, with one cause named by file and line on the default branch, not fixed, not covered by an open issue or PR, and not declined in the last 60 days. It stops checking past 3 USD.
+3. **Propose** at most three fixes in one message, each with its exact diff (or, for a spec, its measured cost). Nothing is filed or changed until you answer with numbers, edits, or no.
+4. **Apply** on a yes: one draft PR per repo, checked and reviewed by `pr-review`, marked ready for your `ship`; a spec is filed as `spec:draft`. A change to a rule file is the diff you approved, byte for byte.
+5. **Follow up:** the next retro reports each accepted fix first, by script: "before 20 of 22, after 1 of 12", "too early", "not landed" or "didn't help".
+
+```
+/swe-factory:factory-retro setup owner/a owner/b --home owner/private-home   # once: creates the tally issue
+/swe-factory:factory-retro                                                   # a retro
+```
+
+The tally (its memory between runs) is JSON in the body of one "Factory retro" issue in the home repo, which must be private when any covered repo is. Text bound for a public repo that names a covered private repo is refused before it is sent.
+
 ### `/swe-factory:version`
 
 Says which swe-factory is installed: its version (the commit it was installed from, since `plugin.json` sets no `version`), scope and last update, read from Claude Code's plugin registry, or the branch and commit of a working copy loaded with `--plugin-dir`. It then checks `main` and, when it has moved on, gives the update command.
@@ -441,7 +460,7 @@ After changing a lens, `plugin/skills/pr-review/references/finding-format.md` or
 
 Editing a skill: check the new instructions against its "You must never" list and other skills' contracts, as `docs/agents/editing-skills.md` says.
 
-Shared rules the skills read live in `plugin/references/`. `plugin/references/untrusted-input.md` says how a skill handles PR, issue, commit and CI text, and fetched web pages, before it writes or pushes code (field projections, git-only code, branch-name checks, rule files from the default branch); `land` and `build-spec` read it first, and `pr-review`'s `security` lens checks a diff that changes `plugin/skills/` against it. pr-review's reviewers follow its rule 3 when they open a source.
+Shared rules the skills read live in `plugin/references/`. `plugin/references/untrusted-input.md` says how a skill handles PR, issue, commit and CI text, and fetched web pages, before it writes or pushes code (field projections, git-only code, branch-name checks, rule files from the default branch); `land` and `build-spec` read it first, and `pr-review`'s `security` lens checks a diff that changes `plugin/skills/` against it. pr-review's reviewers follow its rule 3 when they open a source. Its rule 5 has one exception: `factory-retro` may change a rule file only with the exact diff the owner approved in that session.
 
 ### Cloud sessions
 
