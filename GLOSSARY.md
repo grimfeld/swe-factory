@@ -19,3 +19,15 @@ _Avoid_: waiting spec (that one waits for a dependency), held spec, backlog
 **Stacked spec**:
 A spec built on the branch of a spec it depends on, whose PR targets that branch and lands after it.
 _Avoid_: child spec, chained spec
+
+**Factory PR**:
+A pull request that ship built or reviewed, known by the blocks its scripts leave in the description.
+_Avoid_: agent PR, bot PR
+
+**Factory retro**:
+One read of all recent factory PRs that proposes at most three fixes for problems that repeat.
+_Avoid_: session retro (that is `retro-issues`, on one session)
+
+**Tally**:
+The factory retro's memory between runs: when it last started, which fixes were accepted with their "before" counts, and which were declined.
+_Avoid_: log, backlog
