@@ -243,10 +243,10 @@ process.stdout.write(Array.isArray(v) && args.includes("--paginate") ? v.map((i)
   return { bin, calls, writes: () => calls().filter((c) => !c.key.startsWith("GET ")) };
 }
 
-// A clone of a repo whose origin has main (and a shipping.md on it).
-function clone(shipping = "# Shipping\n") {
+// A clone of a repo whose origin has `branch` as its default (and a shipping.md on it).
+function clone(shipping = "# Shipping\n", branch = "main") {
   const root = mkdtempSync(join(tmpdir(), "build-spec-git-"));
-  const g = (cwd, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@e", "-c", "init.defaultBranch=main", ...a], { cwd, stdio: "pipe" });
+  const g = (cwd, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@e", "-c", `init.defaultBranch=${branch}`, ...a], { cwd, stdio: "pipe" });
   mkdirSync(join(root, "seed"));
   g(join(root, "seed"), "init", "-q");
   mkdirSync(join(root, "seed", "docs", "agents"), { recursive: true });
@@ -287,6 +287,24 @@ test("cli start: a build marks the session, checks the environment, relabels and
   assert.ok(gh.writes()[1].args.includes("labels[]=spec:building"));
   execFileSync("git", ["rev-parse", "--verify", "spec/5-save-button"], { cwd, stdio: "pipe" });
   assert.equal(readFileSync(join(r.tmp, "build-spec-5", "spec-body.md"), "utf8"), SPEC_BODY);
+});
+
+test("cli start: with no origin/HEAD and no --default, the environment check and the base come from the remote's default branch", () => {
+  const cwd = clone("## Build environment\n\n- **Setup:** none\n- **Check:** `node --version`\n", "master");
+  execFileSync("git", ["remote", "set-head", "origin", "-d"], { cwd, stdio: "pipe" });
+  const gh = fakeGh({
+    [`GET ${R}/issues/5`]: { number: 5, state: "open", title: "Save button", pr: false, body: SPEC_BODY, labels: ["spec:ready"] },
+    [`GET ${R}/pulls?state=open&per_page=100`]: [],
+    [`DELETE ${R}/issues/5/labels/spec:ready`]: "1",
+    [`POST ${R}/issues/5/labels`]: "1",
+  });
+  const r = runCli(gh, cwd, ["start", "5", "--mode", "build", "--specs", "5", "--unattended", "--repo", "acme/app"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.json.default_branch, "master");
+  assert.equal(r.json.base, "master");
+  assert.equal(r.json.environment, "passed");
+  assert.deepEqual(r.json.notes, ["environment check passed: `node --version`"]);
+  assert.equal(JSON.parse(readFileSync(r.json.marker, "utf8")).default_branch, "master");
 });
 
 test("cli start: attended, a spec with no Slicing section is stuck and nothing is relabelled", () => {

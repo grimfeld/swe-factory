@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readMarker, markerDir, originHead } from "./builder-marker.mjs";
+import { readMarker, markerDir, localOriginHead } from "./builder-marker.mjs";
 import { effectivePush, gitCall, gitProgram, parsePush, pushTargets, readPushConfig, segments, walkCommand, writesBranch } from "./git-rules.mjs";
 
 export { segments };
@@ -257,7 +257,7 @@ function gitLine(dir, args) {
 
 export const realGit = {
   currentBranch: (dir) => gitLine(dir, ["rev-parse", "--abbrev-ref", "HEAD"]),
-  defaultBranch: (dir) => originHead(dir),
+  defaultBranch: (dir) => localOriginHead(dir),
   pushConfig: (dir, globals, env) => readPushConfig(dir, globals, env),
 };
 

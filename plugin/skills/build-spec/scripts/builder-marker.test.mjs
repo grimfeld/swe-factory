@@ -1,12 +1,12 @@
 // node --test skills/build-spec/scripts/builder-marker.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, statSync, chmodSync, chownSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { markerDir, markerDirProblem, writeMarker, readMarker, handBack, recordWait, clearWait, MAX_WAIT_MINUTES } from "./builder-marker.mjs";
+import { markerDir, markerDirProblem, writeMarker, readMarker, handBack, recordWait, clearWait, originHead, localOriginHead, MAX_WAIT_MINUTES } from "./builder-marker.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const markerCli = join(here, "builder-marker.mjs");
@@ -126,4 +126,64 @@ test("the CLI's written marker is valid JSON ending in a newline", () => {
   const text = readFileSync(JSON.parse(r.stdout).marker, "utf8");
   assert.ok(text.endsWith("\n"));
   assert.deepEqual(JSON.parse(text).specs, [314]);
+});
+
+// A clone as a fresh cloud session has it, with no origin/HEAD, of a repository whose default branch is `name`.
+function freshClone(name = "master", { fetched = true } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "origin-head-"));
+  const remote = join(root, "origin.git");
+  const dir = join(root, "work");
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@e", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+  git("init", "-q", "--bare", remote);
+  git("init", "-q", dir);
+  git("-C", dir, "commit", "-q", "--allow-empty", "-m", "seed");
+  git("-C", dir, "push", "-q", remote, `HEAD:refs/heads/${name}`);
+  git("--git-dir", remote, "symbolic-ref", "HEAD", `refs/heads/${name}`);
+  git("-C", dir, "remote", "add", "origin", remote);
+  if (fetched) git("-C", dir, "fetch", "-q", "origin");
+  spawnSync("git", ["-C", dir, "remote", "set-head", "origin", "-d"]); // newer gits set origin/HEAD on fetch
+  return { dir, remote, git: (...args) => git("-C", dir, ...args) };
+}
+
+test("originHead: with no origin/HEAD it asks the remote, and keeps the answer in the clone", () => {
+  const { dir, git } = freshClone("master");
+  assert.equal(localOriginHead(dir), null);
+  assert.equal(originHead(dir), "master");
+  assert.equal(git("symbolic-ref", "refs/remotes/origin/HEAD"), "refs/remotes/origin/master");
+  assert.equal(localOriginHead(dir), "master");
+  git("remote", "set-url", "origin", "/nonexistent.git");
+  assert.equal(originHead(dir), "master", "a known origin/HEAD asks nobody");
+});
+
+test("originHead: the remote's answer stands when the clone never fetched that branch", () => {
+  const { dir } = freshClone("master", { fetched: false });
+  assert.equal(originHead(dir), "master");
+  assert.equal(localOriginHead(dir), null, "no dangling origin/HEAD");
+});
+
+test("originHead: an odd branch name is returned whole, never read as an option", () => {
+  for (const name of ["release/2.x", "-d"]) {
+    const { dir } = freshClone(name);
+    assert.equal(originHead(dir), name);
+    assert.equal(localOriginHead(dir), name);
+  }
+});
+
+test("originHead: null with no remote, an unreachable one or a detached remote HEAD", () => {
+  const { dir, remote, git } = freshClone();
+  execFileSync("git", ["--git-dir", remote, "update-ref", "--no-deref", "HEAD", git("rev-parse", "HEAD")]);
+  assert.equal(originHead(dir), null, "detached");
+  git("remote", "set-url", "origin", "/nonexistent.git");
+  assert.equal(originHead(dir), null, "unreachable");
+  git("remote", "remove", "origin");
+  assert.equal(originHead(dir), null, "no remote");
+});
+
+test("originHead: a remote that never answers is given up on", () => {
+  const { dir, git } = freshClone();
+  git("remote", "set-url", "origin", "ssh://example.invalid/x.git");
+  git("config", "core.sshCommand", "sleep 30;:");
+  const from = Date.now();
+  assert.equal(originHead(dir, { timeout: 500 }), null);
+  assert.ok(Date.now() - from < 10_000);
 });

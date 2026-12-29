@@ -312,6 +312,21 @@ test("reads the default branch from origin/HEAD", () => {
   }
 });
 
+test("with no origin/HEAD (a fresh cloud clone) it protects both main and master", () => {
+  const dir = repo();
+  try {
+    git(dir, "push", "-q", "origin", "HEAD:refs/heads/master");
+    git(dir, "remote", "set-head", "origin", "-d");
+    for (const command of ["git push origin main", "git push origin master", "git push origin HEAD:master", "git push origin HEAD:main HEAD:master"]) {
+      assert.equal(run(dir, command).status, 2, `${command} should be blocked`);
+    }
+    assert.match(run(dir, "git push origin master").stderr, /default branch \(master\)/);
+    assert.equal(run(dir, "git push origin feature").status, 0);
+  } finally {
+    rm(dir);
+  }
+});
+
 test("git-rules.mjs is an exact copy of the plugin's shared module", () => {
   // project-me installs this folder's copy into the project; build-spec's builder guard uses the original.
   const copy = readFileSync(join(HERE, "git-rules.mjs"), "utf8");

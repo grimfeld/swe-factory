@@ -29,7 +29,7 @@
 //
 //   block-dangerous-git.mjs < hook-input.json
 //       Exit 0: allowed. Exit 2 with a reason on stderr: blocked; Claude sees the reason. The default branch is
-//       origin/HEAD's, else main. Matching is best-effort: git-rules.mjs, shared with the swe-factory plugin's builder guard,
+//       origin/HEAD's; without one (a fresh cloud clone), main and master both count. Matching is best-effort: git-rules.mjs, shared with the swe-factory plugin's builder guard,
 //       splits the command line (heredoc bodies left out) and follows cd, git -C, bash -c, eval and xargs. Unreadable
 //       input is allowed.
 
@@ -94,19 +94,21 @@ function checkPush(call, git, scope) {
   const push = call.sub === "push" ? parsePush(call.rest) : null;
   if (push?.force) return block(REASONS.force);
   if (push?.everything || push?.remove) return block(REASONS.everything);
-  const main = git.defaultBranch(call.dir) || "main";
-  const named = push !== null && pushTargets(push.refspecs, () => git.currentBranch(call.dir)).includes(main);
+  const head = git.defaultBranch(call.dir);
+  const targets = push ? pushTargets(push.refspecs, () => git.currentBranch(call.dir)) : [];
   const e = effectivePush(call, scope, git.pushConfig);
   if (e.changed) return block(REASONS.changed(e.changed));
   if (e.error) return block(REASONS.unread(e.error));
   if (e.effect.mirror) return block(REASONS.mirror);
   if (e.effect.force) return block(REASONS.force);
-  if (!named && !e.effect.writes.some((w) => writesBranch(w, main))) return null;
+  const hit = (head ? [head] : ["main", "master"]).filter((b) => targets.includes(b) || e.effect.writes.some((w) => writesBranch(w, b)));
+  if (!hit.length) return null;
   // The first push of a new repository's default branch: only to a configured remote that doesn't have it yet, and
-  // never when the push's own options or variables change which configuration git reads.
+  // never when the push's own options or variables change which configuration git reads. A push that hits both main and
+  // master stays blocked: asking about each could outlast REMOTE_BUDGET_MS.
   const remote = push && !call.uncertain && !e.overridden ? push.remote ?? bareRemote(e.config, e.current) : null;
-  if (remote && configuredRemotes(e.config).includes(remote) && git.remoteLacks(e, remote, main)) return null;
-  return block(REASONS.default(main));
+  if (remote && configuredRemotes(e.config).includes(remote) && hit.length === 1 && git.remoteLacks(e, remote, hit[0])) return null;
+  return block(REASONS.default(hit[0]));
 }
 
 // git [global options] <subcommand> …
